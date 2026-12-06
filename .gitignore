@@ -371,3 +371,6 @@ Shared/dist
 /.codex
 .omo
 Frontend/.omo
+Frontend/playwright-report
+Frontend/test-results
+test-results
