@@ -1,7 +1,7 @@
 import type { FinancialProfile } from '../types.js';
 import type { ICountryConfig } from '../countryConfig.js';
 import { auCountryConfig } from '../countries/au/index.js';
-import { optimizeExpenseToZeroNetWorth } from './expenseOptimizer.js';
+import { calculateAvailableResourcesForOptimization, optimizeExpenseToZeroNetWorth } from './expenseOptimizer.js';
 import { calculateTotalAvailableResources, hasMeaningfulIncomeStreams } from './lifetimeIncomeCalculator.js';
 
 /**
@@ -18,7 +18,7 @@ export function calculateExpenseToZeroNetWorthModular(
   if (years < 1) return profileInput.expenses;
 
   // Get total available resources
-  const totalAvailableResources = calculateTotalAvailableResources(profileInput, countryConfig);
+  const totalAvailableResources = calculateAvailableResourcesForOptimization(profileInput, countryConfig);
 
   // Handle case with no meaningful resources
   if (totalAvailableResources <= 0) {
@@ -26,7 +26,7 @@ export function calculateExpenseToZeroNetWorthModular(
   }
 
   // Special case: if no meaningful income streams or assets
-  if (!hasMeaningfulIncomeStreams(profileInput, countryConfig)) {
+  if (!hasMeaningfulIncomeStreams(profileInput, countryConfig) && !profileInput.reverseMortgagePlan?.enabled) {
     const base = countryConfig.defaults.currencyBaseAmount;
     const roughPensionEstimate = estimateRoughPensionIncome(profileInput, base);
     if (roughPensionEstimate < base * 1.5) {

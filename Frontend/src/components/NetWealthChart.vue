@@ -46,8 +46,13 @@
               <th class="table-cell-header text-right">{{ $t('chart.income') }}</th>
               <th class="table-cell-header text-right">{{ $t('chart.expenses') }}</th>
               <th class="table-cell-header text-right hidden-mobile">{{ $t('chart.mortgage') }}</th>
+              <th v-if="reverseMortgageEnabled" class="table-cell-header text-right hidden-mobile">{{ $t('form.assets.reverse_mortgage.reverse_debt') }}</th>
+              <th v-if="reverseMortgageEnabled" class="table-cell-header text-right hidden-mobile">{{ $t('chart.total_debt') }}</th>
               <th class="table-cell-header text-right">{{ $t('chart.super') }}</th>
               <th class="table-cell-header text-right hidden-mobile">{{ $t('chart.savings') }}</th>
+              <th v-if="reverseMortgageEnabled" class="table-cell-header text-right hidden-mobile">{{ $t('form.assets.reverse_mortgage.annual_interest_paid') }}</th>
+              <th v-if="reverseMortgageEnabled" class="table-cell-header text-right hidden-mobile">{{ $t('form.assets.reverse_mortgage.drawdown') }}</th>
+              <th v-if="reverseMortgageEnabled" class="table-cell-header text-right hidden-mobile">{{ $t('form.assets.reverse_mortgage.remaining_home_equity') }}</th>
               <th class="table-cell-header text-right">{{ $t('chart.net_assets') }}</th>
             </tr>
           </thead>
@@ -62,8 +67,13 @@
               <td class="table-cell text-right">{{ fmt(getDisplayValue(item.totalIncome, item.age)) }}</td>
               <td class="table-cell text-right">{{ fmt(getDisplayValue(item.expenses, item.age)) }}</td>
               <td class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue(item.mortgageBalance, item.age)) }}</td>
+              <td v-if="reverseMortgageEnabled" class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue(item.reverseMortgageCappedSettlementDebt ?? 0, item.age)) }}</td>
+              <td v-if="reverseMortgageEnabled" class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue(item.totalDebt ?? item.mortgageBalance + (item.reverseMortgageCappedSettlementDebt ?? 0), item.age)) }}</td>
               <td class="table-cell text-right">{{ fmt(getDisplayValue(item.superannuationBalance, item.age)) }}</td>
               <td class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue(item.rawSavings, item.age)) }}</td>
+              <td v-if="reverseMortgageEnabled" class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue(item.reverseMortgageInterest ?? 0, item.age)) }}</td>
+              <td v-if="reverseMortgageEnabled" class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue((item.reverseMortgageInitialDrawdown ?? 0) + (item.reverseMortgageScheduledDrawdown ?? 0), item.age)) }}</td>
+              <td v-if="reverseMortgageEnabled" class="table-cell text-right hidden-mobile">{{ fmt(getDisplayValue(item.reverseMortgageRemainingHomeEquity ?? 0, item.age)) }}</td>
               <td class="table-cell text-right">{{ fmt(showInflationAdjusted && item.inflationAdjustedSavings !== undefined ? item.inflationAdjustedSavings : item.savings) }}</td>
             </tr>
           </tbody>
@@ -112,12 +122,18 @@ const props = defineProps<{
     rawSavings: number;
     superannuationBalance: number;
     mortgageBalance: number;
+    totalDebt?: number;
     pensionIncome: number; // Updated to match backend response
     totalIncome: number;
     expenses: number;
     inflationAdjustedWealth?: number;
     inflationAdjustedPropertyAssets?: number;
     inflationAdjustedSavings?: number;
+    reverseMortgageInitialDrawdown?: number;
+    reverseMortgageScheduledDrawdown?: number;
+    reverseMortgageInterest?: number;
+    reverseMortgageCappedSettlementDebt?: number;
+    reverseMortgageRemainingHomeEquity?: number;
   }>;
   currentAge?: number;
   retirementAge?: number;
@@ -125,6 +141,7 @@ const props = defineProps<{
   showInflationAdjusted: boolean;
   lifeEvents?: LifeEvent[];
   housePurchasePlan?: HousePurchasePlan;
+  reverseMortgageEnabled?: boolean;
 }>();
 const emit = defineEmits<{ 'update:showInflationAdjusted': [value: boolean] }>();
 const { t } = useI18n();
@@ -138,7 +155,7 @@ const chartContainer = ref<HTMLDivElement | null>(null);
 let chartInstance: echarts.ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
 // Internal selection state — keys track which series are visible
-const legendSelectionState = { property: false, financial: true, pension: true, lifeEvents: false };
+const legendSelectionState = { property: false, financial: true, pension: true, lifeEvents: false, reverseDebt: true, reverseEquity: true };
 
 function getLegendSelection(): Record<string, boolean> {
   return {
@@ -146,6 +163,8 @@ function getLegendSelection(): Record<string, boolean> {
     [t('chart.financial_legend')]: legendSelectionState.financial,
     [t('chart.pension_legend')]: legendSelectionState.pension,
     [t('chart.life_events_legend')]: legendSelectionState.lifeEvents
+    , [t('form.assets.reverse_mortgage.title')]: legendSelectionState.reverseDebt
+    , [`${t('form.assets.net_property')} (${t('form.assets.reverse_mortgage.title')})`]: legendSelectionState.reverseEquity
   };
 }
 
@@ -196,6 +215,47 @@ function renderChart() {
       ? p.inflationAdjustedSavings
       : p.savings
   );
+
+  const reverseMortgageDebtData = props.projection.map(p => {
+    const debt = p.reverseMortgageCappedSettlementDebt ?? 0;
+    return useInflationAdjusted ? -debt * inflationFactor(p.age) : -debt;
+  });
+  const reverseMortgageEquityData = props.projection.map(p => {
+    const equity = p.reverseMortgageRemainingHomeEquity ?? 0;
+    return useInflationAdjusted ? equity * inflationFactor(p.age) : equity;
+  });
+
+  const reverseMortgageDrawdownMarkers = props.projection
+    .map((p, index) => {
+      const drawdown = (p.reverseMortgageInitialDrawdown ?? 0) + (p.reverseMortgageScheduledDrawdown ?? 0);
+      if (drawdown <= 0) return null;
+      return {
+        name: t('form.assets.reverse_mortgage.drawdown'),
+        coord: [index, reverseMortgageDebtData[index]],
+        symbol: 'triangle',
+        symbolSize: 11,
+        itemStyle: { color: '#14b8a6' },
+        label: { show: false },
+        tooltip: { formatter: `${t('form.assets.reverse_mortgage.drawdown')}: ${fmt(getDisplayValue(drawdown, p.age))}` }
+      };
+    })
+    .filter(Boolean);
+
+  const reverseMortgageInterestMarkers = props.projection
+    .map((p, index) => {
+      const interest = p.reverseMortgageInterest ?? 0;
+      if (interest <= 0) return null;
+      return {
+        name: t('form.assets.reverse_mortgage.annual_interest_paid'),
+        coord: [index, reverseMortgageDebtData[index]],
+        symbol: 'diamond',
+        symbolSize: 9,
+        itemStyle: { color: '#f97316' },
+        label: { show: false },
+        tooltip: { formatter: `${t('form.assets.reverse_mortgage.annual_interest_paid')}: ${fmt(getDisplayValue(interest, p.age))}` }
+      };
+    })
+    .filter(Boolean);
   
   // Build life event mark points for the Financial Assets series
   const lifeEventMarkPoints = (props.lifeEvents || []).map(event => {
@@ -281,6 +341,10 @@ function renderChart() {
             : projectionData.savings;
           const superValue = projectionData.superannuationBalance * factor;
           const pensionValue = (projectionData.pensionIncome ?? 0) * factor;
+          const reverseDebt = (projectionData.reverseMortgageCappedSettlementDebt ?? 0) * factor;
+          const reverseEquity = (projectionData.reverseMortgageRemainingHomeEquity ?? 0) * factor;
+          const reverseDrawdown = ((projectionData.reverseMortgageInitialDrawdown ?? 0) + (projectionData.reverseMortgageScheduledDrawdown ?? 0)) * factor;
+          const reverseInterest = (projectionData.reverseMortgageInterest ?? 0) * factor;
           
           const valueType = useInflationAdjusted ? t('chart.real_value_type') : t('chart.nominal_type');
 
@@ -295,14 +359,21 @@ function renderChart() {
             ${t('chart.property_legend')}${valueType}: ${fmt(propertyValue)}<br/>
             ${t('chart.net_assets')}${valueType}: ${fmt(savingsValue)}<br/>
             ${t('chart.super')}${valueType}: ${fmt(superValue)}<br/>
-            ${t('chart.pension_legend')}${valueType}: ${fmt(pensionValue)}${eventsHtml}
+            ${t('chart.pension_legend')}${valueType}: ${fmt(pensionValue)}
+            ${props.reverseMortgageEnabled ? `<br/>${t('form.assets.reverse_mortgage.reverse_debt')}${valueType}: ${fmt(reverseDebt)}<br/>${t('form.assets.reverse_mortgage.remaining_home_equity')}${valueType}: ${fmt(reverseEquity)}<br/>${t('form.assets.reverse_mortgage.drawdown')}: ${fmt(reverseDrawdown)}<br/>${t('form.assets.reverse_mortgage.annual_interest_paid')}: ${fmt(reverseInterest)}` : ''}${eventsHtml}
           `;
         }
         return `${t('chart.age')}: ${age}<br/>${t('chart.net_wealth_axis')}: ${fmt(dataPoint.value)}`;
       }
     },
     legend: {
-      data: [t('chart.property_legend'), t('chart.financial_legend'), t('chart.pension_legend'), t('chart.life_events_legend')],
+      data: [
+        t('chart.property_legend'),
+        t('chart.financial_legend'),
+        t('chart.pension_legend'),
+        t('chart.life_events_legend'),
+        ...(props.reverseMortgageEnabled ? [t('form.assets.reverse_mortgage.title'), `${t('form.assets.net_property')} (${t('form.assets.reverse_mortgage.title')})`] : [])
+      ],
       top: 10,
       selected: getLegendSelection(),
       textStyle: {
@@ -368,8 +439,32 @@ function renderChart() {
           silent: true,
           data: milestones
         }
-      }
+      },
+      ...(props.reverseMortgageEnabled ? [
+        {
+          name: t('form.assets.reverse_mortgage.title'),
+          data: reverseMortgageDebtData,
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          color: '#ef4444',
+          markPoint: { data: [...reverseMortgageDrawdownMarkers, ...reverseMortgageInterestMarkers] }
+        },
+        {
+          name: `${t('form.assets.net_property')} (${t('form.assets.reverse_mortgage.title')})`,
+          data: reverseMortgageEquityData,
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          color: '#14b8a6',
+          lineStyle: { type: 'dashed' }
+        }
+      ] : [])
     ]
+  }, {
+    // ECharts merges series by default, so removed reverse-mortgage series
+    // would otherwise remain visible after the feature is disabled.
+    replaceMerge: ['series', 'legend']
   });
 
   // Ensure chart resizes properly
@@ -423,6 +518,7 @@ onUnmounted(() => {
 
 watch(() => props.projection, renderChart, { deep: true });
 watch(() => props.showInflationAdjusted, renderChart);
+watch(() => props.reverseMortgageEnabled, renderChart);
 watch(isDark, renderChart);
 watch(() => localeStore.locale, renderChart);
 </script>

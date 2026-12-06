@@ -32,6 +32,8 @@
       <AssetsForm
         v-model="assets"
         :relationship-status="personalProfile.relationshipStatus"
+        :current-age="personalProfile.currentAge"
+        :death-age="advancedOptions.deathAge"
         @field-change="handleFieldChange"
       />
     </FormSection>
@@ -135,7 +137,7 @@ import { auCountryConfig, krCountryConfig } from '../utils/calculations/financia
 import { formatCurrency } from '../utils/formatters';
 import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
-import type { LifeEvent, HousePurchasePlan } from '../utils/models/FinancialTypes';
+import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
 // Props interface for URL parameters
 interface Props {
@@ -149,6 +151,24 @@ const emit = defineEmits<{
 const localeStore = useLocaleStore();
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
 const fmt = (value: number) => formatCurrency(value, localeStore.locale);
+
+const createDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
+  enabled: false,
+  productType: 'private',
+  startAge: 67,
+  initialDrawdown: 0,
+  scheduledAnnualDrawdown: 0,
+  drawdownGrowthRate: 0,
+  annualInterestRate: 0.08,
+  annualFee: 0,
+  setupFee: 0,
+  annualRepayment: 0,
+  repaymentGrowthRate: 0,
+  payOffExistingMortgage: false,
+  governmentFortnightlyPayment: 0,
+  governmentAdvancePayment: 0,
+  governmentMaximumLoan: 0
+});
 
 // Section visibility state
 const sectionOpen = ref({
@@ -172,11 +192,13 @@ const personalProfile = ref({
 
 const assets = ref({
   propertyAssets: 0,
+  primaryHomeValue: 0,
   savings: 0,
   mortgageBalance: 0,
   superannuationBalance: 0,
   partnerSuperBalance: 0,
-  krPensionBalance: 0
+  krPensionBalance: 0,
+  reverseMortgagePlan: createDefaultReverseMortgagePlan()
 });
 
 const incomeExpenses = ref({
@@ -228,6 +250,7 @@ const currentFinancialProfile = computed((): FinancialProfile => {
   const isKr = localeStore.locale === 'kr';
   return {
     propertyAssets: assets.value.propertyAssets,
+    primaryHomeValue: assets.value.primaryHomeValue,
     savings: assets.value.savings,
     mortgageBalance: assets.value.mortgageBalance,
     mortgageRate: advancedOptions.value.mortgageRate,
@@ -251,7 +274,8 @@ const currentFinancialProfile = computed((): FinancialProfile => {
     lifeEvents: lifeEvents.value,
     housePurchasePlan: housePurchasePlan.value,
     userNpsContributionYears: advancedOptions.value.userNpsContributionYears,
-    partnerNpsContributionYears: advancedOptions.value.partnerNpsContributionYears
+    partnerNpsContributionYears: advancedOptions.value.partnerNpsContributionYears,
+    ...(isKr ? {} : { reverseMortgagePlan: assets.value.reverseMortgagePlan })
   };
 });
 
@@ -299,6 +323,7 @@ const autoSaveToStorage = () => {
 const collectAllFormData = (): StoredFinancialData => {
   return {
     propertyAssets: assets.value.propertyAssets,
+    primaryHomeValue: assets.value.primaryHomeValue,
     savings: assets.value.savings,
     mortgageBalance: assets.value.mortgageBalance,
     mortgageRate: advancedOptions.value.mortgageRate,
@@ -328,7 +353,8 @@ const collectAllFormData = (): StoredFinancialData => {
     partnerNpsContributionYears: advancedOptions.value.partnerNpsContributionYears,
     lifeEvents: lifeEvents.value,
     housePurchasePlan: housePurchasePlan.value,
-    krPensionBalance: assets.value.krPensionBalance
+    krPensionBalance: assets.value.krPensionBalance,
+    ...(localeStore.locale === 'kr' ? {} : { reverseMortgagePlan: assets.value.reverseMortgagePlan })
   };
 };
 
@@ -367,11 +393,13 @@ const populateFormsFromData = (data: StoredFinancialData) => {
 
   assets.value = {
     propertyAssets: data.propertyAssets,
+    primaryHomeValue: data.primaryHomeValue ?? 0,
     savings: data.savings,
     mortgageBalance: data.mortgageBalance,
     superannuationBalance: data.superannuationBalance,
     partnerSuperBalance: data.partnerSuperBalance ?? 0,
-    krPensionBalance: data.krPensionBalance ?? 0
+    krPensionBalance: data.krPensionBalance ?? 0,
+    reverseMortgagePlan: data.reverseMortgagePlan ?? createDefaultReverseMortgagePlan()
   };
 
   incomeExpenses.value = {

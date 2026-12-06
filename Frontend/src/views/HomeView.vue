@@ -15,6 +15,7 @@
           :show-inflation-adjusted="showInflationAdjusted"
           :optimal-expense="optimalExpense"
           :cpi-growth-rate="currentProfile?.cpiGrowthRate ?? 0.025"
+          :reverse-mortgage-enabled="currentProfile?.reverseMortgagePlan?.enabled === true"
         />
         <NetWealthChart
           :projection="projection"
@@ -23,6 +24,7 @@
           :cpi-growth-rate="currentProfile?.cpiGrowthRate"
           :life-events="currentProfile?.lifeEvents || []"
           :house-purchase-plan="currentProfile?.housePurchasePlan"
+          :reverse-mortgage-enabled="currentProfile?.reverseMortgagePlan?.enabled === true"
           v-model:showInflationAdjusted="showInflationAdjusted"
         />
       </div>

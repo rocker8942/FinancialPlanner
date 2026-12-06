@@ -11,6 +11,88 @@ export interface HousePurchasePlan {
   downPaymentPercent: number; // e.g., 20 for 20%
 }
 
+export type ReverseMortgageProductType = 'private' | 'heas';
+
+// Optional Australian home-equity loan plan assumptions.
+// Rates are decimals and money values are annual dollars.
+export interface ReverseMortgagePlan {
+  readonly enabled: boolean;
+  /** Defaults to private for backwards-compatible saved profiles. */
+  readonly productType?: ReverseMortgageProductType;
+  readonly startAge: number;
+  readonly initialDrawdown: number;
+  readonly scheduledAnnualDrawdown: number;
+  readonly drawdownGrowthRate: number;
+  readonly annualInterestRate: number;
+  readonly annualFee: number;
+  readonly setupFee: number;
+  readonly annualRepayment: number;
+  readonly repaymentGrowthRate: number;
+  readonly payOffExistingMortgage: boolean;
+  /** HEAS-only: requested government payment per fortnight. */
+  readonly governmentFortnightlyPayment?: number;
+  /** HEAS-only: optional advance payment at the start age. */
+  readonly governmentAdvancePayment?: number;
+  /** HEAS-only: user-entered maximum loan amount. Zero means no cap supplied. */
+  readonly governmentMaximumLoan?: number;
+}
+
+export interface ReverseMortgageAssumptions {
+  readonly minimumBorrowerAge: number;
+  readonly lvrAtMinimumAge: number;
+  readonly lvrAnnualIncrease: number;
+  readonly maximumLvr: number;
+  readonly settlementDebtCapRate: number;
+}
+
+export type ReverseMortgageValidationErrorCode =
+  | 'minimum-age'
+  | 'assumption-minimum-age'
+  | 'assumption-lvr-at-minimum-age'
+  | 'assumption-lvr-annual-increase'
+  | 'assumption-maximum-lvr'
+  | 'assumption-settlement-debt-cap-rate'
+  | 'home-value'
+  | 'age-range'
+  | 'lvr-exceeded';
+
+export interface ReverseMortgageValidationResult {
+  readonly isEligible: boolean;
+  readonly errors: readonly ReverseMortgageValidationErrorCode[];
+  readonly maximumInitialDebt: number;
+  readonly maximumLvr: number;
+}
+
+export interface ReverseMortgageYear {
+  readonly age: number;
+  readonly homeValue: number;
+  readonly initialDrawdown: number;
+  readonly scheduledDrawdown: number;
+  readonly cashProceedsToSavings: number;
+  readonly existingMortgagePayoff: number;
+  readonly fees: number;
+  readonly repayment: number;
+  readonly annualInterest: number;
+  readonly uncappedDebt: number;
+  readonly cappedSettlementDebt: number;
+  readonly remainingHomeEquity: number;
+}
+
+export interface ReverseMortgageCalculationInput {
+  readonly currentAge: number;
+  readonly deathAge: number;
+  readonly homeValue: number;
+  readonly propertyGrowthRate: number;
+  readonly existingMortgageBalance: number;
+  readonly plan: ReverseMortgagePlan;
+  readonly assumptions?: ReverseMortgageAssumptions;
+}
+
+export interface ReverseMortgageProjectionResult {
+  readonly validation: ReverseMortgageValidationResult;
+  readonly years: readonly ReverseMortgageYear[];
+}
+
 // Life event (lump sum income or expense at a specific age)
 export interface LifeEvent {
   id: string;
@@ -24,6 +106,7 @@ export interface LifeEvent {
 export interface FinancialProfile {
   // Assets
   propertyAssets: number;
+  primaryHomeValue?: number;
   savings: number;
   mortgageBalance: number;
   superannuationBalance: number;
@@ -53,6 +136,7 @@ export interface FinancialProfile {
 
   lifeEvents?: LifeEvent[];
   housePurchasePlan?: HousePurchasePlan;
+  reverseMortgagePlan?: ReverseMortgagePlan;
   userNpsContributionYears?: number;
   partnerNpsContributionYears?: number;
 }
@@ -66,6 +150,7 @@ export interface YearlyWealth {
   rawSavings: number; // Just the savings amount without super or mortgage
   superannuationBalance: number;
   mortgageBalance: number;
+  totalDebt: number; // Ordinary mortgage plus reverse-mortgage debt
   inflationAdjustedWealth: number;
   inflationAdjustedPropertyAssets: number;
   inflationAdjustedSavings: number;
@@ -74,6 +159,16 @@ export interface YearlyWealth {
   expenses: number;
   lifeEventImpact?: number; // net lump sum impact this year (positive=income, negative=expense)
   housePurchaseOccurred?: boolean; // true in the year the house was purchased
+  reverseMortgageInitialDrawdown?: number;
+  reverseMortgageScheduledDrawdown?: number;
+  reverseMortgageCashProceedsToSavings?: number;
+  reverseMortgageExistingMortgagePayoff?: number;
+  reverseMortgageFees?: number;
+  reverseMortgageRepayment?: number;
+  reverseMortgageInterest?: number;
+  reverseMortgageUncappedDebt?: number;
+  reverseMortgageCappedSettlementDebt?: number;
+  reverseMortgageRemainingHomeEquity?: number;
 
   // Internal tax tracking fields (not displayed in table)
   grossIncome?: number;
@@ -94,8 +189,10 @@ export interface FinancialPlanResult {
 // Asset state for calculations
 export interface AssetState {
   propertyAssets: number;
+  primaryHomeAssets?: number;
   savings: number;
   mortgageBalance: number;
+  reverseMortgageDebt?: number;
   superannuationBalance: number;
   partnerSuperBalance: number;
 }

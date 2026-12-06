@@ -59,6 +59,26 @@
         </div>
       </div>
     </div>
+
+    <div v-if="reverseMortgageEnabled" class="summary-card reverse-mortgage-card">
+      <div class="summary-card-content">
+        <div class="summary-icon reverse-mortgage">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10.5 12 3l9 7.5M5 9v10h14V9M9 19v-5h6v5" />
+          </svg>
+        </div>
+        <div class="summary-text">
+          <h3 class="summary-title">{{ $t('form.assets.reverse_mortgage.title') }}</h3>
+          <p class="summary-value">{{ fmt(reverseMortgageDebt) }}</p>
+          <p class="summary-subtitle">{{ $t('form.assets.reverse_mortgage.reverse_debt') }}</p>
+          <dl class="reverse-mortgage-details">
+            <div><dt>{{ $t('form.assets.reverse_mortgage.remaining_home_equity') }}</dt><dd>{{ fmt(reverseMortgageHomeEquity) }}</dd></div>
+            <div><dt>{{ $t('form.assets.reverse_mortgage.drawdown') }}</dt><dd>{{ fmt(reverseMortgageDrawdown) }}</dd></div>
+          </dl>
+          <p class="summary-disclaimer">{{ $t('form.assets.reverse_mortgage.disclaimer') }}</p>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -78,6 +98,10 @@ interface ProjectionData {
   expenses: number;
   inflationAdjustedWealth?: number;
   inflationAdjustedSavings?: number;
+  reverseMortgageCappedSettlementDebt?: number;
+  reverseMortgageRemainingHomeEquity?: number;
+  reverseMortgageInitialDrawdown?: number;
+  reverseMortgageScheduledDrawdown?: number;
 }
 
 interface SummaryProps {
@@ -87,11 +111,21 @@ interface SummaryProps {
   showInflationAdjusted: boolean;
   optimalExpense: number;
   cpiGrowthRate: number;
+  reverseMortgageEnabled?: boolean;
 }
 
 const props = defineProps<SummaryProps>();
 const localeStore = useLocaleStore();
 const fmt = (value: number) => formatCurrency(value, localeStore.locale);
+const reverseMortgageEnabled = computed(() => props.reverseMortgageEnabled === true);
+
+const reverseMortgageAtEnd = computed(() => props.projection[props.projection.length - 1]);
+const reverseMortgageDebt = computed(() => reverseMortgageAtEnd.value?.reverseMortgageCappedSettlementDebt ?? 0);
+const reverseMortgageHomeEquity = computed(() => reverseMortgageAtEnd.value?.reverseMortgageRemainingHomeEquity ?? 0);
+const reverseMortgageDrawdown = computed(() => {
+  const firstActiveYear = props.projection.find(p => (p.reverseMortgageInitialDrawdown ?? 0) + (p.reverseMortgageScheduledDrawdown ?? 0) > 0);
+  return (firstActiveYear?.reverseMortgageInitialDrawdown ?? 0) + (firstActiveYear?.reverseMortgageScheduledDrawdown ?? 0);
+});
 
 const currentNetWealth = computed(() => {
   if (!props.projection.length) return 0;
@@ -187,6 +221,42 @@ const firstPensionAge = computed(() => {
 .summary-icon.pension {
   background: rgba(100, 116, 139, 0.1);
   color: var(--text-secondary);
+}
+
+.summary-icon.reverse-mortgage {
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+}
+
+.reverse-mortgage-details {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.65rem 0 0;
+  font-size: 0.75rem;
+}
+
+.reverse-mortgage-details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.reverse-mortgage-details dt {
+  color: var(--text-muted);
+}
+
+.reverse-mortgage-details dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-align: right;
+}
+
+.summary-disclaimer {
+  margin: 0.65rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  line-height: 1.3;
 }
 
 .summary-text {
