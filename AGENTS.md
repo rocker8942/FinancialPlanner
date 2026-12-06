@@ -1,102 +1,78 @@
-# AGENTS.md
+# PROJECT KNOWLEDGE BASE
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+**Generated:** 2026-07-03
+**Commit:** d4156c1
+**Branch:** master
 
-## best practice to follow
-- keep it simple as much as possible
-- keep the file, class, method size as small as possible using the coding best practices
-- readability over eligance code
-- run relevant test whenever changed code
+## OVERVIEW
 
-## domain knowledge
+Financial planning workspace with a Vue 3 browser app, a canonical TypeScript calculation library, an MCP server, and a currently dormant ASP.NET Core API. The active web planner calculates locally and persists encrypted profiles in browser storage.
 
-- This app is financial planner web application.
-- Get an input of asset, salary, and expenses.
-- Calculate the financial plan based on the input.
-- Provide a summary of the financial plan.
-- Use the latest financial planning algorithms and best practices.
-- Ensure the financial plan is realistic and achievable.
+## STRUCTURE
 
-## Development Commands
+```text
+FinancialPlanner/
+├── Frontend/   # Vue/Vite UI; live planner runtime
+├── Shared/     # Canonical TypeScript financial algorithms and country rules
+├── MCP/        # Stdio tools backed by shared calculations
+├── Backend/    # .NET 8 API, SQL Server persistence, dormant JWT flow
+└── azure-pipelines.yml  # Frontend-only build and IIS deployment
+```
 
-### Frontend (Vue 3 + TypeScript)
-- **Development server**: `cd Frontend && npm run dev` (serves on http://localhost:5173)
-- **Build**: `cd Frontend && npm run build`
-- **Tests**: `cd Frontend && npm test` (Vitest with jsdom)
-- **Test coverage**: `cd Frontend && npm run test:coverage`
-- **Single test run**: `cd Frontend && npm run test:run`
+## WHERE TO LOOK
 
-### Backend (ASP.NET Core + C#)
-- **Development server**: `cd Backend && dotnet run` (serves on https://localhost:5001)
-- **Restore packages**: `cd Backend && dotnet restore`
-- **Database migration**: `cd Backend && dotnet ef database update`
-- **Create new migration**: `cd Backend && dotnet ef migrations add <MigrationName>`
-- **Build**: `cd Backend && dotnet build`
-- **Production build**: `cd Backend && dotnet publish -c Release`
+| Task | Location | Notes |
+|---|---|---|
+| Planner screen flow | `Frontend/src/views/HomeView.vue` | Input -> calculation -> summary/chart |
+| Profile input | `Frontend/src/components/AssetInputFormRefactored.vue` | Composes grouped forms; emits complete profile |
+| Financial algorithms | `Shared/src/calculations/` | Preferred source of business-logic changes |
+| Country tax/pension rules | `Shared/src/countries/{au,kr}/` | Config, pension, and tax implementations |
+| Browser persistence/share links | `Frontend/src/services/formStorageService.ts`, `Frontend/src/utils/encryption.ts` | Locale-keyed and encrypted |
+| MCP contracts | `MCP/src/index.ts`, `MCP/src/tools/` | Zod schemas and two stdio tools |
+| API composition | `Backend/Program.cs` | JWT, EF Core, Swagger, controllers |
+| CI/deploy | `azure-pipelines.yml`, `Frontend/public/web.config` | Frontend only; IIS SPA fallback |
 
-## Architecture Overview
+## CODE MAP
 
-### Database Schema
-- Uses Entity Framework Code-First with SQL Server
-- Key entities: `User`, `FinancialProfile`
-- Financial profiles track separate property and financial assets with different growth rates
-- Supports user and partner scenarios with separate pension calculations
+| Symbol | Type | Location | Role |
+|---|---|---|---|
+| `calculateFinancialPlanModular` | function | `Shared/src/calculations/financialPlanOrchestrator.ts` | Projection coordinator |
+| `optimizeExpenseToZeroNetWorth` | function | `Shared/src/calculations/expenseToZeroNetWorthOrchestrator.ts` | End-wealth expense optimizer |
+| `HomeView` | view | `Frontend/src/views/HomeView.vue` | Active planner coordinator |
+| `AssetInputFormRefactored` | component | `Frontend/src/components/AssetInputFormRefactored.vue` | Profile construction and autosave boundary |
+| `NetWealthChart` | component | `Frontend/src/components/NetWealthChart.vue` | ECharts projection visualization |
+| `financialProfileSchema` | Zod schema | `MCP/src/index.ts` | MCP input contract |
+| `FinancialCalculationService` | service | `Backend/Services/FinancialCalculationService.cs` | Separate backend projection engine |
 
-### Frontend Architecture
-- **State Management**: Pinia store for authentication (`useAuthStore`) - **NOTE: Login/Auth is not currently in use. The app runs without authentication.**
-- **Routing**: Vue Router (no authenticated routes currently enforced)
-- **Hidden UI**: The Settings sidebar link is hidden since login/auth is not in use. Do not re-add it without re-enabling auth.
-- **Styling**: Tailwind CSS v4
-- **Charts**: ECharts for interactive net wealth visualization
-- **API Communication**: Axios with JWT token authentication (unused while auth is disabled)
-- **Testing**: Vitest with Vue Test Utils
+## CONVENTIONS
 
-### Backend Architecture
-- **Authentication**: JWT tokens with `JwtService`
-- **Financial Calculations**: `FinancialCalculationService` handles complex projections
-- **Database**: Entity Framework with `AppDbContext`
-- **API Documentation**: Swagger/OpenAPI available at `/swagger`
+- Use PowerShell commands on Windows; root npm workspaces are `Frontend`, `Shared`, and `MCP`.
+- Keep source, classes, and methods small; favor readability and run relevant tests after edits.
+- Add or change planner algorithms in `Shared`; Frontend calculation files are compatibility re-exports. MCP still contains legacy copies—do not assume all same-named modules are live.
+- Income is gross package including tax and super. Disposable income subtracts super contribution, tax, and mortgage interest.
+- Net financial assets combine net savings, mortgage impact, and superannuation. Expense optimization targets near-zero wealth at plan end.
+- Authentication and Settings UI are dormant. Do not expose Settings or enforce auth without deliberately re-enabling the whole flow.
+- Keep encrypted/share URLs free of plaintext financial field names and values.
 
-### Key Business Logic
-- Separate growth rates for property (4% default) and financial assets (user-defined)
-- Inflation adjustment calculations for real purchasing power
-- Partner age and retirement considerations
-- Pension income calculations starting at specified ages
-- Net financial asset = net-saving - morgate + superannuation. 
-- Auto-optimize expense: get the optimal exepese that make the net financial asset to be near 0 at the project ends. 
-- Income provided by user is growth income including super and tax. 
-- Disposible income = growth income - super contribution - tax - mortgage interest (if there is a mortgage)
+## ANTI-PATTERNS
 
-### Data Flow
-1. User inputs financial data via `AssetInputFormRefactored.vue` (composed of `PersonalProfileForm`, `AssetsForm`, `IncomeExpensesForm`, `AdvancedOptionsForm`)
-2. Data stored browser local storage
-3. `calculateFinancialPlanModular` processes projections
-4. Results displayed in `NetWealthChart.vue` using ECharts
-5. Year-by-year wealth projections with inflation adjustments
+- Never delete files or folders; do not use deletion commands.
+- Do not edit generated reports, coverage, `dist`, `bin`, `obj`, `*.tsbuildinfo`, or EF designer/snapshot files by hand.
+- Do not add a new calculation copy when `Shared` can own the behavior.
+- Do not treat `Backend/FinancialCalculationService.cs` as the live web planner path.
+- Do not document or invoke a nonexistent lint script; ESLint/Prettier packages exist without repository scripts/config.
+- Do not trust diagnostic-only Playwright specs as regression proof; some intentionally log without meaningful assertions.
 
-### Key Files to Understand
-- `Backend/Models/FinancialProfile.cs` - Core data model
-- `Frontend/src/utils/calculations/financialPlanOrchestrator.ts` - Financial algorithms
-- `Frontend/src/components/NetWealthChart.vue` - Chart visualization
-- `Frontend/src/store/auth.ts` - Authentication state
-- `Frontend/src/services/api.ts` - API layer
+## COMMANDS
 
-## Development Environment
-- Windows environment with .NET 8 SDK and Node.js
-- SQL Server for database (connection string in `appsettings.json`)
-- ESLint and Prettier configured for frontend code quality
-- Use powershell command in terminal
+```powershell
+npm ci
+```
 
-## Frontend UI
-- input boxes should be in groups of Personal Profile, Assets, Income and expenses, Advanced Options
-- Advanced Options includes 
-    . Age the plan ends
-    . Property Growth Rate
-    . Expected Savings Growth Rate
-    . Mortgage Interest Rate
-    . Superannuation Return Rate
-    . Inflation Rate
+## NOTES
 
-## Prompt Guide
-- Use context7 mcp    
-
+- Frontend dev server: `http://localhost:5173`; Vite proxies `/api` to `https://localhost:60471`.
+- Backend launch profile uses HTTPS `60471` and HTTP `60472`; older `5001` documentation is stale.
+- Azure Pipelines installs/builds inside `Frontend` and deploys only `Frontend/dist`; backend and tests are outside CI.
+- Root lockfile reflects the npm workspace. Nested package lockfiles may drift; verify before using package-local `npm ci`.
+- `build:analyze` expects `dist/stats.html`, but the visualizer plugin is disabled.
