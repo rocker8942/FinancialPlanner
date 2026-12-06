@@ -1,15 +1,64 @@
 import { setSecureItem, getSecureItem } from '../utils/encryption';
 import { generateShareableUrl } from '../utils/formatters';
 import type { FinancialProfile } from '../utils/financialPlan';
-import type { LifeEvent, HousePurchasePlan } from '../utils/models/FinancialTypes';
+import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
 // Storage keys
 const getStorageKey = (locale: string) => `financialPlannerData_${locale}`;
 const AUTO_SAVE_DEBOUNCE_MS = 500;
 
+const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
+  enabled: false,
+  startAge: 67,
+  initialDrawdown: 0,
+  scheduledAnnualDrawdown: 0,
+  drawdownGrowthRate: 0,
+  annualInterestRate: 0.08,
+  annualFee: 0,
+  setupFee: 0,
+  annualRepayment: 0,
+  repaymentGrowthRate: 0,
+  payOffExistingMortgage: false
+});
+
+const finiteNumberOrDefault = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const normalizeReverseMortgagePlan = (value: unknown): ReverseMortgagePlan => {
+  const input = value && typeof value === 'object' ? value as Partial<ReverseMortgagePlan> : {};
+  const defaults = getDefaultReverseMortgagePlan();
+
+  const normalized: ReverseMortgagePlan = {
+    enabled: input.enabled === true,
+    startAge: finiteNumberOrDefault(input.startAge, defaults.startAge),
+    initialDrawdown: finiteNumberOrDefault(input.initialDrawdown, defaults.initialDrawdown),
+    scheduledAnnualDrawdown: finiteNumberOrDefault(input.scheduledAnnualDrawdown, defaults.scheduledAnnualDrawdown),
+    drawdownGrowthRate: finiteNumberOrDefault(input.drawdownGrowthRate, defaults.drawdownGrowthRate),
+    annualInterestRate: finiteNumberOrDefault(input.annualInterestRate, defaults.annualInterestRate),
+    annualFee: finiteNumberOrDefault(input.annualFee, defaults.annualFee),
+    setupFee: finiteNumberOrDefault(input.setupFee, defaults.setupFee),
+    annualRepayment: finiteNumberOrDefault(input.annualRepayment, defaults.annualRepayment),
+    repaymentGrowthRate: finiteNumberOrDefault(input.repaymentGrowthRate, defaults.repaymentGrowthRate),
+    payOffExistingMortgage: input.payOffExistingMortgage === true
+  };
+
+  if (input.productType === 'heas') {
+    return {
+      ...normalized,
+      productType: 'heas',
+      governmentFortnightlyPayment: finiteNumberOrDefault(input.governmentFortnightlyPayment, 0),
+      governmentAdvancePayment: finiteNumberOrDefault(input.governmentAdvancePayment, 0),
+      governmentMaximumLoan: finiteNumberOrDefault(input.governmentMaximumLoan, 0)
+    };
+  }
+
+  return normalized;
+};
+
 // Storage interface matching the current form structure
 export interface StoredFinancialData {
   propertyAssets: number;
+  primaryHomeValue?: number;
   savings: number;
   mortgageBalance: number;
   mortgageRate: number;
@@ -37,6 +86,7 @@ export interface StoredFinancialData {
   zeroNetWorthAtDeath?: boolean;
   lifeEvents?: LifeEvent[];
   housePurchasePlan?: HousePurchasePlan;
+  reverseMortgagePlan?: ReverseMortgagePlan;
   krPensionBalance?: number;
   userNpsContributionYears?: number;
   partnerNpsContributionYears?: number;
@@ -62,7 +112,7 @@ export class FormStorageService {
   loadFromStorage(locale = 'au'): StoredFinancialData | null {
     try {
       const data = getSecureItem<StoredFinancialData>(getStorageKey(locale));
-      return data;
+      return data ? { ...data, reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan) } : null;
     } catch (error) {
       console.warn('Failed to load from localStorage:', error);
       return null;
@@ -91,6 +141,7 @@ export class FormStorageService {
   fieldsToStorageData(fields: Record<string, any>): StoredFinancialData {
     return {
       propertyAssets: fields.propertyAssets || 0,
+      primaryHomeValue: fields.primaryHomeValue || 0,
       savings: fields.savings || 0,
       mortgageBalance: fields.mortgageBalance || 0,
       mortgageRate: fields.mortgageRate || 0.06,
@@ -117,7 +168,8 @@ export class FormStorageService {
       isHomeowner: fields.isHomeowner || false,
       lifeEvents: fields.lifeEvents || [],
       userNpsContributionYears: fields.userNpsContributionYears,
-      partnerNpsContributionYears: fields.partnerNpsContributionYears
+      partnerNpsContributionYears: fields.partnerNpsContributionYears,
+      reverseMortgagePlan: normalizeReverseMortgagePlan(fields.reverseMortgagePlan)
     };
   }
   
@@ -127,6 +179,7 @@ export class FormStorageService {
   storageDataToFields(data: StoredFinancialData): Record<string, any> {
     return {
       propertyAssets: data.propertyAssets,
+      primaryHomeValue: data.primaryHomeValue ?? 0,
       savings: data.savings,
       mortgageBalance: data.mortgageBalance,
       mortgageRate: data.mortgageRate,
@@ -153,7 +206,8 @@ export class FormStorageService {
       isHomeowner: data.isHomeowner,
       lifeEvents: data.lifeEvents ?? [],
       userNpsContributionYears: data.userNpsContributionYears,
-      partnerNpsContributionYears: data.partnerNpsContributionYears
+      partnerNpsContributionYears: data.partnerNpsContributionYears,
+      reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan)
     };
   }
 
@@ -163,6 +217,7 @@ export class FormStorageService {
   storageDataToFinancialProfile(data: StoredFinancialData): FinancialProfile {
     return {
       propertyAssets: data.propertyAssets,
+      primaryHomeValue: data.primaryHomeValue ?? 0,
       savings: data.savings,
       mortgageBalance: data.mortgageBalance,
       mortgageRate: data.mortgageRate,
@@ -185,7 +240,8 @@ export class FormStorageService {
       isHomeowner: data.isHomeowner,
       lifeEvents: data.lifeEvents ?? [],
       userNpsContributionYears: data.userNpsContributionYears,
-      partnerNpsContributionYears: data.partnerNpsContributionYears
+      partnerNpsContributionYears: data.partnerNpsContributionYears,
+      reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan)
     };
   }
 
@@ -240,6 +296,7 @@ export class FormStorageService {
   getDefaultValues(): StoredFinancialData {
     return {
       propertyAssets: 0,
+      primaryHomeValue: 0,
       savings: 0,
       mortgageBalance: 0,
       mortgageRate: 0.06, // 6%
@@ -265,7 +322,8 @@ export class FormStorageService {
       relationshipStatus: 'single',
       isHomeowner: false,
       zeroNetWorthAtDeath: false,
-      lifeEvents: []
+      lifeEvents: [],
+      reverseMortgagePlan: getDefaultReverseMortgagePlan()
     };
   }
   
@@ -274,7 +332,9 @@ export class FormStorageService {
    */
   loadOrDefault(locale = 'au'): StoredFinancialData {
     const saved = this.loadFromStorage(locale);
-    return saved || this.getDefaultValues();
+    return saved
+      ? { ...this.getDefaultValues(), ...saved, reverseMortgagePlan: normalizeReverseMortgagePlan(saved.reverseMortgagePlan) }
+      : this.getDefaultValues();
   }
   
   /**

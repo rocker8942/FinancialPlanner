@@ -65,6 +65,7 @@ interface Props {
   isValid?: boolean;
   isTouched?: boolean;
   showValidation?: boolean;
+  showFormattedOnFocus?: boolean;
   formatValue?: (value: number) => string;
   parseValue?: (value: string) => number;
 }
@@ -75,6 +76,7 @@ const props = withDefaults(defineProps<Props>(), {
   isValid: true,
   isTouched: false,
   showValidation: true,
+  showFormattedOnFocus: false,
   formatValue: (value: number) => value.toString(),
   parseValue: (value: string) => parseFloat(value.replace(/,/g, '')) || 0
 });
@@ -115,7 +117,9 @@ const handleInput = (event: Event) => {
 const handleFocus = (event: FocusEvent) => {
   isFocused.value = true;
   // Show raw number so the user can edit it freely
-  localText.value = String(props.value);
+  localText.value = props.showFormattedOnFocus
+    ? props.formatValue(props.value)
+    : String(props.value);
   emit('focus', props.fieldId, event);
 };
 

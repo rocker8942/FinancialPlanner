@@ -1,9 +1,10 @@
-import type { FinancialProfile, YearlyWealth, FinancialPlanResult, LifeEvent, AssetState } from '../types.js';
+import type { FinancialProfile, YearlyWealth, FinancialPlanResult, LifeEvent, AssetState, ReverseMortgageYear } from '../types.js';
 import type { ICountryConfig } from '../countryConfig.js';
 import { auCountryConfig } from '../countries/au/index.js';
-import { applyAssetGrowth, calculateTotalNetWealth, calculateNetFinancialAssets, calculateInflationAdjustedValues } from './assetGrowthCalculator.js';
+import { applyAssetGrowth, calculateNetFinancialAssets } from './assetGrowthCalculator.js';
 import { calculateIncomeComponents } from './incomeCalculator.js';
 import { processExpensesAndCashFlow, calculateCpiAdjustedExpenses } from './expenseProcessor.js';
+import { calculateReverseMortgageProjection } from './reverseMortgageCalculator.js';
 
 /**
  * Calculate complete financial plan using modular calculators
@@ -16,8 +17,9 @@ export function calculateFinancialPlanModular(
   const projection: YearlyWealth[] = [];
 
   // Initialize asset state
-  let assetState = {
+  let assetState: AssetState = {
     propertyAssets: profile.propertyAssets,
+    primaryHomeAssets: profile.isHomeowner ? (profile.primaryHomeValue ?? 0) : 0,
     savings: profile.savings,
     mortgageBalance: profile.mortgageBalance,
     superannuationBalance: profile.superannuationBalance,
@@ -26,9 +28,7 @@ export function calculateFinancialPlanModular(
 
   // Track homeowner status (may change mid-plan if house purchase is planned)
   let effectiveIsHomeowner = profile.isHomeowner;
-  // Fraction of propertyAssets that is the primary home (no rental income, exempt from pension assets test).
-  // Using a ratio means it stays correct as all property grows at the same rate.
-  let primaryHomeRatio = 0;
+  let reverseMortgageProjection: readonly ReverseMortgageYear[] | undefined;
 
   // Process each year from current age to death age
   for (let age = profile.currentAge; age <= profile.deathAge; age++) {
@@ -46,28 +46,34 @@ export function calculateFinancialPlanModular(
       assetState = {
         ...assetState,
         savings: assetState.savings - downPayment,
-        propertyAssets: assetState.propertyAssets + plan.purchasePrice,
+        propertyAssets: assetState.propertyAssets,
+        primaryHomeAssets: (assetState.primaryHomeAssets ?? 0) + plan.purchasePrice,
         mortgageBalance: assetState.mortgageBalance + (plan.purchasePrice - downPayment)
       };
       effectiveIsHomeowner = true;
-      // Compute ratio: primary home as fraction of total property after purchase.
-      // For a renter (propertyAssets was 0), this is always 1.0.
-      primaryHomeRatio = plan.purchasePrice / assetState.propertyAssets;
       housePurchaseOccurred = true;
+    }
+
+    const reverseMortgageYear = profile.reverseMortgagePlan?.enabled
+      ? getReverseMortgageYear(
+          profile,
+          age,
+          assetState,
+          effectiveIsHomeowner,
+          reverseMortgageProjection
+        )
+      : undefined;
+    if (reverseMortgageYear?.projection !== undefined) {
+      reverseMortgageProjection = reverseMortgageYear.projection;
+    }
+    if (reverseMortgageYear?.year !== undefined) {
+      assetState = applyReverseMortgageYear(assetState, reverseMortgageYear.year);
     }
 
     // Build effective profile for this year (isHomeowner may have changed)
     const effectiveProfile = effectiveIsHomeowner !== profile.isHomeowner
       ? { ...profile, isHomeowner: effectiveIsHomeowner }
       : profile;
-
-    // For income calculation, exclude primary home from investment property assets:
-    // - Primary home earns no rental income
-    // - Primary home is exempt from age pension assets test
-    const investmentPropertyAssets = Math.round(assetState.propertyAssets * (1 - primaryHomeRatio));
-    const assetStateForIncome = primaryHomeRatio > 0
-      ? { ...assetState, propertyAssets: investmentPropertyAssets }
-      : assetState;
 
     // Calculate CPI-adjusted expenses for this year
     const cpiAdjustedExpenses = calculateCpiAdjustedExpenses(
@@ -80,7 +86,7 @@ export function calculateFinancialPlanModular(
     const incomeResult = calculateIncomeComponents(
       effectiveProfile,
       age,
-      assetStateForIncome,
+      assetState,
       isFirstYear,
       countryConfig
     );
@@ -113,33 +119,37 @@ export function calculateFinancialPlanModular(
     assetState = assetsAfterEvents;
 
     // Calculate wealth metrics
+    // Reverse-mortgage interest is capitalised into the liability. Keep it out
+    // of financial assets and subtract the liability only when calculating net
+    // wealth, so interest is not represented as a cash-asset expense.
     const netFinancialAsset = calculateNetFinancialAssets(assetState);
-    const totalWealth = calculateTotalNetWealth(assetState);
+    const reverseMortgageDebt = assetState.reverseMortgageDebt ?? 0;
+    const totalPropertyAssets = assetState.propertyAssets + (assetState.primaryHomeAssets ?? 0);
+    const totalDebt = assetState.mortgageBalance + reverseMortgageDebt;
+    const totalWealth = totalPropertyAssets + netFinancialAsset - reverseMortgageDebt;
 
     // Calculate inflation adjustments
-    const inflationData = calculateInflationAdjustedValues(
-      assetState,
-      profile.cpiGrowthRate,
-      yearsFromStart
-    );
+    const inflationAdjustmentFactor = Math.pow(1 + profile.cpiGrowthRate, -yearsFromStart);
 
     // Create yearly wealth record
     const yearlyWealth: YearlyWealth = {
       age,
       wealth: totalWealth,
-      propertyAssets: assetState.propertyAssets,
+      propertyAssets: totalPropertyAssets,
       savings: netFinancialAsset,
       rawSavings: assetState.savings,
       superannuationBalance: assetState.superannuationBalance + assetState.partnerSuperBalance,
       mortgageBalance: assetState.mortgageBalance,
-      inflationAdjustedWealth: inflationData.inflationAdjustedWealth,
-      inflationAdjustedPropertyAssets: inflationData.inflationAdjustedPropertyAssets,
-      inflationAdjustedSavings: inflationData.inflationAdjustedNetSavings,
+      totalDebt,
+      inflationAdjustedWealth: totalWealth * inflationAdjustmentFactor,
+      inflationAdjustedPropertyAssets: totalPropertyAssets * inflationAdjustmentFactor,
+      inflationAdjustedSavings: netFinancialAsset * inflationAdjustmentFactor,
       pensionIncome: incomeResult.incomeComponents.totalPensionIncome,
       totalIncome: incomeResult.incomeComponents.displayTotalIncome,
       expenses: cpiAdjustedExpenses,
       lifeEventImpact,
       housePurchaseOccurred: housePurchaseOccurred || undefined,
+      ...buildReverseMortgageYearlyFields(reverseMortgageYear?.year),
       // Internal tax tracking (not displayed in table)
       grossIncome: incomeResult.incomeComponents.displayTotalIncome,
       incomeTax: incomeResult.incomeComponents.taxBreakdown.incomeTax,
@@ -153,7 +163,10 @@ export function calculateFinancialPlanModular(
 
   // Calculate final results
   const finalNetSavings = calculateNetFinancialAssets(assetState);
-  const finalWealth = calculateTotalNetWealth(assetState);
+  const finalWealth = assetState.propertyAssets
+    + (assetState.primaryHomeAssets ?? 0)
+    + finalNetSavings
+    - (assetState.reverseMortgageDebt ?? 0);
 
   // Calculate final inflation-adjusted wealth
   const finalYearsFromNow = profile.deathAge - profile.currentAge;
@@ -241,4 +254,100 @@ function generateSummary(
   return `Retiring at age ${retireAge}, with projected net wealth of ${currencySymbol}${fmt(finalWealth)} at age ${deathAge} ` +
     `(${currencySymbol}${fmt(finalInflationAdjustedWealth)} in today's purchasing power). ` +
     `Property assets: ${currencySymbol}${fmt(propertyAssets)}, Savings: ${currencySymbol}${fmt(netSavings)}.`;
+}
+
+type ReverseMortgageYearLookup = {
+  readonly projection?: readonly ReverseMortgageYear[];
+  readonly year?: ReverseMortgageYear;
+};
+
+function getReverseMortgageYear(
+  profile: FinancialProfile,
+  age: number,
+  assetState: AssetState,
+  effectiveIsHomeowner: boolean,
+  projection: readonly ReverseMortgageYear[] | undefined
+): ReverseMortgageYearLookup {
+  if (!effectiveIsHomeowner) {
+    return {};
+  }
+
+  const reverseMortgagePlan = profile.reverseMortgagePlan;
+  if (reverseMortgagePlan === undefined) {
+    return {};
+  }
+
+  if (age < reverseMortgagePlan.startAge) {
+    return {};
+  }
+
+  const activeProjection = projection ?? calculateReverseMortgageProjection({
+    currentAge: age,
+    deathAge: profile.deathAge,
+    homeValue: assetState.primaryHomeAssets ?? 0,
+    propertyGrowthRate: profile.propertyGrowthRate,
+    existingMortgageBalance: assetState.mortgageBalance,
+    plan: reverseMortgagePlan
+  }).years;
+
+  return {
+    projection: activeProjection,
+    year: activeProjection.find(year => year.age === age)
+  };
+}
+
+function applyReverseMortgageYear(
+  assetState: AssetState,
+  reverseMortgageYear: ReverseMortgageYear
+): AssetState {
+  const mortgagePayoff = Math.min(
+    assetState.mortgageBalance,
+    reverseMortgageYear.existingMortgagePayoff
+  );
+
+  return {
+    ...assetState,
+    savings: assetState.savings
+      + reverseMortgageYear.cashProceedsToSavings
+      - reverseMortgageYear.repayment,
+    mortgageBalance: assetState.mortgageBalance - mortgagePayoff,
+    // The full compounding balance is the debt carried by the borrower. The
+    // capped settlement amount is a separate non-recourse/settlement metric.
+    reverseMortgageDebt: reverseMortgageYear.uncappedDebt
+  };
+}
+
+type ReverseMortgageYearlyFields = Pick<
+  YearlyWealth,
+  | 'reverseMortgageInitialDrawdown'
+  | 'reverseMortgageScheduledDrawdown'
+  | 'reverseMortgageCashProceedsToSavings'
+  | 'reverseMortgageExistingMortgagePayoff'
+  | 'reverseMortgageFees'
+  | 'reverseMortgageRepayment'
+  | 'reverseMortgageInterest'
+  | 'reverseMortgageUncappedDebt'
+  | 'reverseMortgageCappedSettlementDebt'
+  | 'reverseMortgageRemainingHomeEquity'
+>;
+
+function buildReverseMortgageYearlyFields(
+  reverseMortgageYear: ReverseMortgageYear | undefined
+): ReverseMortgageYearlyFields {
+  if (reverseMortgageYear === undefined) {
+    return {};
+  }
+
+  return {
+    reverseMortgageInitialDrawdown: reverseMortgageYear.initialDrawdown,
+    reverseMortgageScheduledDrawdown: reverseMortgageYear.scheduledDrawdown,
+    reverseMortgageCashProceedsToSavings: reverseMortgageYear.cashProceedsToSavings,
+    reverseMortgageExistingMortgagePayoff: reverseMortgageYear.existingMortgagePayoff,
+    reverseMortgageFees: reverseMortgageYear.fees,
+    reverseMortgageRepayment: reverseMortgageYear.repayment,
+    reverseMortgageInterest: reverseMortgageYear.annualInterest,
+    reverseMortgageUncappedDebt: reverseMortgageYear.uncappedDebt,
+    reverseMortgageCappedSettlementDebt: reverseMortgageYear.cappedSettlementDebt,
+    reverseMortgageRemainingHomeEquity: reverseMortgageYear.remainingHomeEquity
+  };
 }

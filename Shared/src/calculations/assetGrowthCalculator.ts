@@ -17,6 +17,7 @@ export function applyAssetGrowth(
 
   // Apply property growth
   newState.propertyAssets = applyGrowthRate(currentState.propertyAssets, profile.propertyGrowthRate);
+  newState.primaryHomeAssets = applyGrowthRate(currentState.primaryHomeAssets ?? 0, profile.propertyGrowthRate);
 
   // Apply savings growth only if net savings (savings - mortgage) is positive
   const netSavings = currentState.savings - currentState.mortgageBalance;
@@ -50,7 +51,7 @@ export function calculateNetFinancialAssets(state: AssetState): number {
  */
 export function calculateTotalNetWealth(state: AssetState): number {
   const netFinancialAssets = calculateNetFinancialAssets(state);
-  return state.propertyAssets + netFinancialAssets;
+  return state.propertyAssets + (state.primaryHomeAssets ?? 0) + netFinancialAssets;
 }
 
 /**
@@ -69,11 +70,12 @@ export function calculateInflationAdjustedValues(
   const inflationAdjustmentFactor = Math.pow(1 + cpiGrowthRate, -yearsFromStart);
   const netFinancialAssets = calculateNetFinancialAssets(state);
   const totalWealth = calculateTotalNetWealth(state);
+  const totalPropertyAssets = state.propertyAssets + (state.primaryHomeAssets ?? 0);
 
   return {
     inflationAdjustmentFactor,
     inflationAdjustedWealth: totalWealth * inflationAdjustmentFactor,
-    inflationAdjustedPropertyAssets: state.propertyAssets * inflationAdjustmentFactor,
+    inflationAdjustedPropertyAssets: totalPropertyAssets * inflationAdjustmentFactor,
     inflationAdjustedNetSavings: netFinancialAssets * inflationAdjustmentFactor
   };
 }
