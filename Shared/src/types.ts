@@ -157,6 +157,8 @@ export interface YearlyWealth {
   pensionIncome: number;
   totalIncome: number; // This will show gross income in the table
   expenses: number;
+  spendableIncome?: number;
+  fundingShortfall?: number; // Closing cash deficit after annual cash flows and life events
   lifeEventImpact?: number; // net lump sum impact this year (positive=income, negative=expense)
   housePurchaseOccurred?: boolean; // true in the year the house was purchased
   reverseMortgageInitialDrawdown?: number;
@@ -241,10 +243,13 @@ export interface CashFlowResult {
 
 // Expense optimization result
 export interface OptimizationResult {
+  /** Whether optimalExpense passed the modeled working-year cash-flow constraint. */
+  feasible: boolean;
   optimalExpense: number;
   finalWealth: number;
   iterations: number;
   converged: boolean;
+  limitingFactor?: 'search-bounds' | 'working-cash-flow';
 }
 
 // Lifetime income calculation components

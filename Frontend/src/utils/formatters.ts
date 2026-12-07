@@ -16,21 +16,21 @@ export function formatNumber(value: number): string {
  * @param locale - Optional locale code ('au' for AUD, 'kr' for KRW). Defaults to 'au'.
  * @returns Formatted currency string
  */
-export function formatCurrency(value: number, locale: 'au' | 'kr' = 'au'): string {
+export function formatCurrency(value: number, locale: 'au' | 'kr' = 'au', maximumFractionDigits = 0): string {
   if (value == null || isNaN(value)) return locale === 'kr' ? '₩0' : '$0';
   if (locale === 'kr') {
     return value.toLocaleString('ko-KR', {
       style: 'currency',
       currency: 'KRW',
       minimumFractionDigits: 0,
-      maximumFractionDigits: 0
+      maximumFractionDigits
     });
   }
   return value.toLocaleString('en-AU', { 
     style: 'currency', 
     currency: 'AUD',
     minimumFractionDigits: 0,
-    maximumFractionDigits: 0
+    maximumFractionDigits
   });
 }
 

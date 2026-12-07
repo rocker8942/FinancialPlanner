@@ -1,5 +1,4 @@
-import { setSecureItem, getSecureItem } from '../utils/encryption';
-import { generateShareableUrl } from '../utils/formatters';
+import { setSecureItem, getSecureItem, generateSecureShareableUrl } from '../utils/encryption';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
@@ -7,7 +6,7 @@ import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils
 const getStorageKey = (locale: string) => `financialPlannerData_${locale}`;
 const AUTO_SAVE_DEBOUNCE_MS = 500;
 
-const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
+export const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
   enabled: false,
   startAge: 67,
   initialDrawdown: 0,
@@ -98,11 +97,24 @@ export class FormStorageService {
   /**
    * Save form data to encrypted local storage
    */
-  saveToStorage(data: StoredFinancialData, locale = 'au'): void {
+  saveToStorage(data: StoredFinancialData, locale = 'au'): boolean {
     try {
       setSecureItem(getStorageKey(locale), data);
+      return true;
     } catch (error) {
       console.error('Failed to save to localStorage:', error);
+      return false;
+    }
+  }
+
+  readSavedDraft(locale = 'au'): { exists: boolean; data: unknown } {
+    try {
+      return {
+        exists: localStorage.getItem(getStorageKey(locale)) !== null,
+        data: getSecureItem<unknown>(getStorageKey(locale))
+      };
+    } catch {
+      return { exists: true, data: null };
     }
   }
 
@@ -248,17 +260,20 @@ export class FormStorageService {
   /**
    * Generate shareable URL from current data
    */
-  async generateShareableUrl(data: StoredFinancialData): Promise<string> {
-    const profile = this.storageDataToFinancialProfile(data);
-    return generateShareableUrl(profile);
+  async generateShareableUrl(data: StoredFinancialData, locale = 'au'): Promise<string> {
+    const path = locale === 'kr' ? '/kr/retirementplanner' : '/retirementplanner';
+    const baseUrl = `${window.location.origin}${path}`;
+    const url = generateSecureShareableUrl(data, baseUrl);
+    if (url === baseUrl) throw new Error('Unable to encrypt the shared plan');
+    return url;
   }
   
   /**
    * Copy shareable URL to clipboard
    */
-  async copyShareableUrl(data: StoredFinancialData): Promise<boolean> {
+  async copyShareableUrl(data: StoredFinancialData, locale = 'au'): Promise<boolean> {
     try {
-      const shareableUrl = await this.generateShareableUrl(data);
+      const shareableUrl = await this.generateShareableUrl(data, locale);
       await navigator.clipboard.writeText(shareableUrl);
       return true;
     } catch (error) {

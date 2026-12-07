@@ -4,11 +4,13 @@
     <div 
       class="input-with-buttons" 
       :class="{ 
-        'input-valid': isValid, 
-        'input-invalid': !isValid && isTouched 
+        'without-stepper': !showStepper,
+        'input-valid': validField,
+        'input-invalid': !!fieldError
       }"
     >
       <button 
+        v-if="showStepper"
         type="button" 
         class="increment-btn" 
         @mousedown="startContinuousAdjustment(-incrementStep)" 
@@ -24,12 +26,16 @@
         @input="handleInput"
         @focus="handleFocus"
         @blur="handleBlur"
-        @keydown.enter="handleEnter"
+        @keydown.enter.prevent="handleEnter"
         type="text" 
+        inputmode="decimal"
+        :aria-invalid="!!fieldError"
+        :aria-describedby="descriptionIds"
         :placeholder="placeholder"
         :required="required"
       />
       <button 
+        v-if="showStepper"
         type="button" 
         class="increment-btn" 
         @mousedown="startContinuousAdjustment(incrementStep)" 
@@ -39,19 +45,21 @@
       >
         +
       </button>
-      <div v-if="isValid && showValidation" class="field-validation-icon valid">
+      <div v-if="validField && showValidation" class="field-validation-icon valid">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
         </svg>
       </div>
     </div>
-    <small v-if="helpText" class="help-text">{{ helpText }}</small>
-    <small v-if="!isValid && isTouched && errorMessage" class="validation-error">{{ errorMessage }}</small>
+    <small v-if="helpText" :id="`${fieldId}-help`" class="help-text">{{ helpText }}</small>
+    <small v-if="fieldError" :id="`${fieldId}-error`" class="validation-error">{{ fieldError }}</small>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, inject, onBeforeUnmount } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { parsePlannerNumber, plannerDraftKey } from '../../utils/plannerDraft';
 
 interface Props {
   fieldId: string;
@@ -65,7 +73,7 @@ interface Props {
   isValid?: boolean;
   isTouched?: boolean;
   showValidation?: boolean;
-  showFormattedOnFocus?: boolean;
+  showStepper?: boolean;
   formatValue?: (value: number) => string;
   parseValue?: (value: string) => number;
 }
@@ -76,9 +84,9 @@ const props = withDefaults(defineProps<Props>(), {
   isValid: true,
   isTouched: false,
   showValidation: true,
-  showFormattedOnFocus: false,
+  showStepper: true,
   formatValue: (value: number) => value.toString(),
-  parseValue: (value: string) => parseFloat(value.replace(/,/g, '')) || 0
+  parseValue: (value: string) => parsePlannerNumber(value)
 });
 
 const emit = defineEmits<{
@@ -92,51 +100,65 @@ const emit = defineEmits<{
 const continuousAdjustmentTimer = ref<ReturnType<typeof setTimeout> | null>(null);
 const isAdjusting = ref(false);
 const isFocused = ref(false);
-// Raw text the user is typing — only used while the input is focused
 const localText = ref('');
+const edited = ref(false);
+const retainText = ref(false);
+const draft = inject(plannerDraftKey, null);
+const { t } = useI18n();
+const fieldError = computed(() => {
+  if (draft && !draft.isActive(props.fieldId)) return '';
+  if (retainText.value && !Number.isFinite(props.value)) return t('planner.validation.numeric_input');
+  const error = draft?.errors.value[props.fieldId];
+  if (error) return t(`planner.validation.${error}`);
+  return !draft && !props.isValid && props.isTouched ? props.errorMessage : '';
+});
+const validField = computed(() => !fieldError.value && (draft ? Number.isFinite(props.value) : props.isValid));
+const descriptionIds = computed(() => [
+  props.helpText ? `${props.fieldId}-help` : '',
+  fieldError.value ? `${props.fieldId}-error` : ''
+].filter(Boolean).join(' ') || undefined);
 
-// While typing: show the raw text. When blurred: show the formatted value.
 const formattedValue = computed(() =>
-  isFocused.value ? localText.value : props.formatValue(props.value)
+  isFocused.value || retainText.value ? localText.value : props.formatValue(props.value)
 );
 
-// Keep localText in sync when the value changes from outside (e.g. +/- buttons)
-watch(() => props.value, (newVal) => {
-  if (!isFocused.value) return;
-  localText.value = String(newVal);
+watch(() => props.value, (value) => {
+  if (!Number.isFinite(value) || edited.value) return;
+  retainText.value = false;
+  if (isFocused.value) localText.value = props.formatValue(value);
 });
 
 const handleInput = (event: Event) => {
-  const target = event.target as HTMLInputElement;
-  localText.value = target.value;
-  // Emit raw number without clamping so typing isn't interrupted
-  const raw = parseFloat(target.value.replace(/[,$%₩\s]/g, ''));
-  emit('update:value', isNaN(raw) ? 0 : raw);
+  localText.value = (event.target as HTMLInputElement).value;
+  edited.value = true;
+  draft?.setPending(props.fieldId, true);
 };
 
 const handleFocus = (event: FocusEvent) => {
   isFocused.value = true;
-  // Show raw number so the user can edit it freely
-  localText.value = props.showFormattedOnFocus
-    ? props.formatValue(props.value)
-    : String(props.value);
+  localText.value = (event.target as HTMLInputElement).value;
   emit('focus', props.fieldId, event);
 };
 
 const handleBlur = () => {
   isFocused.value = false;
-  // Apply proper clamping/formatting only when the user finishes typing
-  const clamped = props.parseValue(localText.value);
-  emit('update:value', clamped);
+  if (edited.value) {
+    const value = !props.required && !localText.value.trim() ? 0 : props.parseValue(localText.value);
+    retainText.value = !Number.isFinite(value);
+    emit('update:value', value);
+    edited.value = false;
+    draft?.setPending(props.fieldId, false);
+  }
   emit('blur', props.fieldId);
 };
 
 const handleEnter = (event: KeyboardEvent) => {
+  (event.target as HTMLInputElement).blur();
   emit('enter', event);
 };
 
 const adjustValue = (adjustment: number) => {
-  const newValue = Math.max(0, props.value + adjustment);
+  const newValue = Math.max(0, (Number.isFinite(props.value) ? props.value : 0) + adjustment);
   emit('update:value', newValue);
   emit('adjust', props.fieldId, adjustment);
 };
@@ -160,6 +182,10 @@ const stopContinuousAdjustment = () => {
     continuousAdjustmentTimer.value = null;
   }
 };
+onBeforeUnmount(() => {
+  stopContinuousAdjustment();
+  draft?.setPending(props.fieldId, false);
+});
 </script>
 
 <style scoped>
@@ -204,6 +230,11 @@ const stopContinuousAdjustment = () => {
   border-color: #6ee7b7;
   box-shadow: 0 0 0 2px rgba(110, 231, 183, 0.2);
   outline: none;
+}
+
+.without-stepper input {
+  border-inline: 1px solid var(--border-input);
+  border-radius: 0.25rem;
 }
 
 .input-with-buttons:focus-within .increment-btn {

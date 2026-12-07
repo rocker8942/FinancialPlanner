@@ -1,4 +1,4 @@
-import { ref, computed, type Ref } from 'vue';
+import { ref, type Ref } from 'vue';
 
 export interface ValidationRule {
   fieldName: string;
@@ -68,13 +68,13 @@ export function useFormValidation(_initialFields: Record<string, any> = {}) {
   // Common validation rule factories
   const createAgeValidationRule = (fieldName: string, min: number = 18, max: number = 100): ValidationRule => ({
     fieldName,
-    validator: (value: number) => typeof value === 'number' && value >= min && value <= max,
+    validator: (value: number) => Number.isInteger(value) && value >= min && value <= max,
     errorMessage: `Please enter a valid age between ${min} and ${max}`
   });
   
   const createPositiveNumberRule = (fieldName: string, displayName: string): ValidationRule => ({
     fieldName,
-    validator: (value: number) => typeof value === 'number' && value >= 0,
+    validator: (value: number) => Number.isFinite(value) && value >= 0,
     errorMessage: `${displayName} must be a positive number`
   });
   
@@ -96,16 +96,6 @@ export function useFormValidation(_initialFields: Record<string, any> = {}) {
     errorMessage: 'Life expectancy must be after retirement age and before 120'
   });
   
-  const createExpenseValidationRule = (fieldName: string, disposableIncomeRef: Ref<number>, zeroNetWorthRef: Ref<boolean>): ValidationRule => ({
-    fieldName,
-    validator: (value: number) => {
-      return typeof value === 'number' && 
-             value >= 0 && 
-             (zeroNetWorthRef.value || value <= disposableIncomeRef.value);
-    },
-    errorMessage: computed(() => `Expenses cannot exceed disposable income of $${disposableIncomeRef.value?.toLocaleString() || 0}`).value
-  });
-  
   const createRelationshipStatusRule = (fieldName: string): ValidationRule => ({
     fieldName,
     validator: (value: string) => value === 'single' || value === 'couple',
@@ -117,8 +107,6 @@ export function useFormValidation(_initialFields: Record<string, any> = {}) {
     currentAge: Ref<number>;
     retireAge: Ref<number>;
     deathAge: Ref<number>;
-    disposableIncome: Ref<number>;
-    zeroNetWorthAtDeath: Ref<boolean>;
   }) => {
     const rules: ValidationRule[] = [
       createAgeValidationRule('currentAge'),
@@ -130,7 +118,7 @@ export function useFormValidation(_initialFields: Record<string, any> = {}) {
       createPositiveNumberRule('salary', 'Annual Salary'),
       createPositiveNumberRule('partnerSalary', 'Partner Salary'),
       createPositiveNumberRule('mortgageBalance', 'Mortgage Balance'),
-      createExpenseValidationRule('expenses', fields.disposableIncome, fields.zeroNetWorthAtDeath),
+      createPositiveNumberRule('expenses', 'Annual expenses'),
       createPercentageRule('propertyGrowthRate', 'Property Growth Rate'),
       createPercentageRule('savingsGrowthRate', 'Expected Savings Growth Rate'),
       createPercentageRule('mortgageRate', 'Mortgage Interest Rate'),
@@ -157,7 +145,6 @@ export function useFormValidation(_initialFields: Record<string, any> = {}) {
     createPercentageRule,
     createRetirementAgeRule,
     createDeathAgeRule,
-    createExpenseValidationRule,
     createRelationshipStatusRule,
     setupStandardFinancialValidation
   };

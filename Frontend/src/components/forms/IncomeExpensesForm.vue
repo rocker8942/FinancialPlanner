@@ -3,13 +3,14 @@
     <FormInputWithButtons
       field-id="salary"
       :label="$t('form.income.salary_label')"
+      :help-text="$t('planner.salary_help')"
       :value="salary"
       :placeholder="$t('form.income.salary_label')"
       :increment-step="1000"
       :is-valid="validation.isFieldValid('salary', salary)"
       :is-touched="validation.isFieldTouched('salary')"
       :error-message="validation.getFieldErrorMessage('salary')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'salary')"
       @update:value="updateField('salary', $event)"
       @focus="handleFieldFocus"
@@ -29,7 +30,7 @@
         :is-valid="validation.isFieldValid('partnerSalary', partnerSalary)"
         :is-touched="validation.isFieldTouched('partnerSalary')"
         :error-message="validation.getFieldErrorMessage('partnerSalary')"
-        :format-value="fmt"
+        :format-value="formatInput"
         :parse-value="formatting.parseField.bind(null, 'partnerSalary')"
         @update:value="updateField('partnerSalary', $event)"
         @focus="handleFieldFocus"
@@ -39,30 +40,17 @@
       />
     </div>
 
-    <!-- Expenses with Auto-Optimize Toggle -->
-    <div class="form-group">
-      <div class="label-with-toggle">
-        <label for="expenses">{{ $t('form.income.expenses_label') }}</label>
-        <button 
-          type="button" 
-          class="toggle-switch" 
-          :class="{ active: zeroNetWorthAtDeath }"
-          @click="toggleAutoOptimize"
-          :title="$t('form.auto_optimize.toggle_title')"
-        >
-          <span class="toggle-slider"></span>
-        </button>
-      </div>
-      
+    <div>
       <FormInputWithButtons
         field-id="expenses"
+        :label="$t('form.income.expenses_label')"
         :value="expenses"
         :placeholder="$t('form.income.expenses_label')"
         :increment-step="1000"
-        :is-valid="isExpenseFieldValid"
+        :is-valid="validation.isFieldValid('expenses', expenses)"
         :is-touched="validation.isFieldTouched('expenses')"
-        :error-message="expenseErrorMessage"
-        :format-value="fmt"
+        :error-message="validation.getFieldErrorMessage('expenses')"
+        :format-value="formatInput"
         :parse-value="formatting.parseField.bind(null, 'expenses')"
         :show-validation="false"
         @update:value="updateField('expenses', $event)"
@@ -70,26 +58,15 @@
         @blur="handleFieldBlur"
         @enter="handleFieldEnter"
         @adjust="handleFieldAdjust"
-        class="expenses-input"
-        :class="{ 
-          'auto-optimized': zeroNetWorthAtDeath,
-          'input-disabled': zeroNetWorthAtDeath
-        }"
       />
-
-      <!-- Custom validation messages for expenses -->
-      <small v-if="!isExpenseFieldValid && validation.isFieldTouched('expenses')" class="validation-error">
-        {{ expenseErrorMessage }}
-      </small>
-      <small v-if="expensesAutoCapped" class="validation-warning">
-        ⚠️ {{ $t('form.income.expense_warning', { amount: fmt(currentDisposableIncome) }) }}
-      </small>
-      <small v-if="!zeroNetWorthAtDeath && currentDisposableIncome > 0" class="help-text">
-        {{ $t('form.income.disposable_income_note', { amount: fmt(currentDisposableIncome) }) }} | {{ $t('form.income.paid_from_assets') }}
-      </small>
-      <small v-else class="help-text">
-        {{ zeroNetWorthAtDeath ? $t('form.income.auto_calculated') : $t('form.income.paid_from_assets') }}
-      </small>
+      <p v-if="showIncomeGap && expenses > 0 && expenses > currentDisposableIncome" class="validation-warning" role="status">
+        {{ $t('planner.income_gap', { amount: fmt(expenses - currentDisposableIncome) }) }}
+        <button type="button" class="results-link" @click="emit('show-results')">{{ $t('planner.view_results') }}</button>
+      </p>
+      <button type="button" class="optimizer-toggle" :aria-pressed="zeroNetWorthAtDeath" @click="toggleAutoOptimize">
+        {{ $t('planner.optimizer.toggle') }}
+      </button>
+      <slot />
     </div>
 
     <!-- Disposable Income Summary -->
@@ -100,16 +77,6 @@
           {{ fmt(currentDisposableIncome) }}
         </span>
       </div>
-      <div v-if="relationshipStatus === 'couple'" class="summary-breakdown">
-        <div class="breakdown-row">
-          <span class="breakdown-label">{{ $t('form.income.user_net_income') }}</span>
-          <span class="breakdown-value">{{ fmt(userNetIncome) }}</span>
-        </div>
-        <div class="breakdown-row">
-          <span class="breakdown-label">{{ $t('form.income.partner_net_income') }}</span>
-          <span class="breakdown-value">{{ fmt(partnerNetIncome) }}</span>
-        </div>
-      </div>
       <small class="help-text">{{ $t('form.income.disposable_formula') }}</small>
     </div>
   </div>
@@ -117,35 +84,35 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useI18n } from 'vue-i18n';
 import FormInputWithButtons from './FormInputWithButtons.vue';
 import { useFormValidation } from '../../composables/useFormValidation';
 import { useFieldFormatting } from '../../composables/useFieldFormatting';
 import { formatCurrency } from '../../utils/formatters';
 import { useLocaleStore } from '../../store/locale';
 
-const { t } = useI18n();
 const localeStore = useLocaleStore();
 const fmt = (value: number) => formatCurrency(value, localeStore.locale);
+const formatInput = (value: number) => formatCurrency(value, localeStore.locale, 12);
 
 interface IncomeExpensesData {
   salary: number;
   partnerSalary: number;
   expenses: number;
   zeroNetWorthAtDeath: boolean;
-  relationshipStatus: 'single' | 'couple';
-  currentDisposableIncome: number;
-  expensesAutoCapped: boolean;
 }
 
 interface Props {
   modelValue: IncomeExpensesData;
+  relationshipStatus: 'single' | 'couple';
+  currentDisposableIncome: number;
+  showIncomeGap: boolean;
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
   'update:modelValue': [value: IncomeExpensesData];
   'field-change': [fieldName: string, value: any];
+  'show-results': [];
 }>();
 
 // Extract individual field values for easier access
@@ -153,45 +120,15 @@ const salary = computed(() => props.modelValue.salary);
 const partnerSalary = computed(() => props.modelValue.partnerSalary);
 const expenses = computed(() => props.modelValue.expenses);
 const zeroNetWorthAtDeath = computed(() => props.modelValue.zeroNetWorthAtDeath);
-const relationshipStatus = computed(() => props.modelValue.relationshipStatus);
-const currentDisposableIncome = computed(() => props.modelValue.currentDisposableIncome);
-const expensesAutoCapped = computed(() => props.modelValue.expensesAutoCapped);
-
-// Calculate net incomes (simplified approximation)
-const userNetIncome = computed(() => {
-  // Simple approximation: ~70% of salary is net after tax and super
-  return salary.value * 0.7;
-});
-
-const partnerNetIncome = computed(() => {
-  // Simple approximation: ~70% of salary is net after tax and super
-  return partnerSalary.value * 0.7;
-});
-
-// Expense validation logic
-const isExpenseFieldValid = computed(() => {
-  return validation.isFieldValid('expenses', expenses.value, { 
-    zeroNetWorthAtDeath: zeroNetWorthAtDeath.value,
-    currentDisposableIncome: currentDisposableIncome.value 
-  });
-});
-
-const expenseErrorMessage = computed(() => {
-  if (zeroNetWorthAtDeath.value) return '';
-  if (expenses.value > currentDisposableIncome.value) {
-    return t('form.income.expense_error', { amount: fmt(currentDisposableIncome.value) });
-  }
-  return validation.getFieldErrorMessage('expenses');
-});
+const relationshipStatus = computed(() => props.relationshipStatus);
+const currentDisposableIncome = computed(() => props.currentDisposableIncome);
 
 // Setup validation
 const validation = useFormValidation();
 validation.setupStandardFinancialValidation({
   currentAge: computed(() => 30), // Not needed for this section
   retireAge: computed(() => 65), // Not needed for this section
-  deathAge: computed(() => 90), // Not needed for this section
-  disposableIncome: currentDisposableIncome,
-  zeroNetWorthAtDeath: zeroNetWorthAtDeath
+  deathAge: computed(() => 90) // Not needed for this section
 });
 
 // Setup field formatting
@@ -238,50 +175,22 @@ const handleFieldAdjust = (_fieldName: string, _adjustment: number): void => {
   gap: 1rem;
 }
 
-.label-with-toggle {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
+.optimizer-toggle {
+  margin-top: 0.5rem;
 }
 
-.toggle-switch {
-  position: relative;
-  display: inline-block;
-  width: 3rem;
-  height: 1.5rem;
-  background: var(--border-color);
-  border: none;
-  border-radius: 0.75rem;
-  cursor: pointer;
-  transition: background-color 0.2s;
+.optimizer-toggle[aria-pressed="true"] {
+  border-color: var(--accent-text);
+  color: var(--accent-text);
 }
 
-.toggle-switch.active {
-  background: #14b8a6;
-}
-
-.toggle-slider {
-  position: absolute;
-  top: 0.125rem;
-  left: 0.125rem;
-  width: 1.25rem;
-  height: 1.25rem;
-  background: white;
-  border-radius: 50%;
-  transition: transform 0.2s;
-}
-
-.toggle-switch.active .toggle-slider {
-  transform: translateX(1.5rem);
-}
-
-.expenses-input.auto-optimized {
-  opacity: 0.6;
-}
-
-.expenses-input.input-disabled {
-  pointer-events: none;
+.results-link {
+  display: block;
+  margin-top: 0.375rem;
+  padding: 0;
+  text-decoration: underline;
+  color: inherit;
+  background: transparent;
 }
 
 .income-summary {
@@ -299,64 +208,29 @@ const handleFieldAdjust = (_fieldName: string, _adjustment: number): void => {
   margin-bottom: 0.5rem;
 }
 
-.summary-breakdown {
-  border-top: 1px solid var(--border-color);
-  padding-top: 0.5rem;
-  margin-top: 0.5rem;
-}
-
-.breakdown-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.25rem;
-  font-size: 0.875rem;
-}
-
-.breakdown-row:last-child {
-  margin-bottom: 0;
-}
-
-.label,
-.breakdown-label {
+.label {
   color: var(--text-secondary);
   font-size: 0.875rem;
 }
 
-.breakdown-label {
-  font-size: 0.75rem;
-  padding-left: 1rem;
-}
-
-.value,
-.breakdown-value {
+.value {
   font-weight: 600;
   color: #10b981;
   font-size: 0.875rem;
-}
-
-.breakdown-value {
-  font-size: 0.75rem;
 }
 
 .value.negative {
   color: #ef4444;
 }
 
-.validation-error {
-  display: block;
-  margin-top: 0.25rem;
-  font-size: 0.75rem;
-  color: #ef4444;
-  line-height: 1.3;
-}
-
 .validation-warning {
-  display: block;
+  padding: 0.5rem 0.625rem;
+  border-left: 3px solid #b45309;
+  background: var(--bg-card-alt);
+  color: var(--text-primary);
   margin-top: 0.25rem;
-  font-size: 0.75rem;
-  color: #f59e0b;
-  line-height: 1.3;
+  font-size: 0.875rem;
+  line-height: 1.45;
 }
 
 .help-text {
@@ -367,42 +241,18 @@ const handleFieldAdjust = (_fieldName: string, _adjustment: number): void => {
   line-height: 1.4;
 }
 
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.form-group label {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--text-label);
-}
-
 @media (max-width: 640px) {
   .income-summary {
     padding: 0.75rem;
   }
   
-  .summary-row,
-  .breakdown-row {
+  .summary-row {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.25rem;
   }
   
-  .value,
-  .breakdown-value {
-    align-self: flex-end;
-  }
-  
-  .label-with-toggle {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-  }
-  
-  .toggle-switch {
+  .value {
     align-self: flex-end;
   }
 }

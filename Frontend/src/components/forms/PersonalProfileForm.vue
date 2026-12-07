@@ -153,9 +153,7 @@ const validation = useFormValidation();
 validation.setupStandardFinancialValidation({
   currentAge: currentAge,
   retireAge: retireAge,
-  deathAge: computed(() => 90), // Default death age for validation
-  disposableIncome: computed(() => 0), // Not needed for this section
-  zeroNetWorthAtDeath: computed(() => false) // Not needed for this section
+  deathAge: computed(() => 90) // Default death age for validation
 });
 
 // Add partner-specific validation rules

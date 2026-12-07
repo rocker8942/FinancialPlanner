@@ -5,8 +5,8 @@ import { calculateAvailableResourcesForOptimization, optimizeExpenseToZeroNetWor
 import { calculateTotalAvailableResources, hasMeaningfulIncomeStreams } from './lifetimeIncomeCalculator.js';
 
 /**
- * Calculate optimal annual expense to reach zero net worth at death
- * This is the new orchestrator version of calculateExpenseToZeroNetWorth
+ * Return the legacy numeric expense estimate. Zero can mean no feasible expense
+ * was found. Use optimizeExpenseToZeroNetWorth for a recommendation with feasibility.
  */
 export function calculateExpenseToZeroNetWorthModular(
   profileInput: FinancialProfile,
@@ -42,8 +42,7 @@ export function calculateExpenseToZeroNetWorthModular(
   // Use the sophisticated optimization algorithm
   const optimizationResult = optimizeExpenseToZeroNetWorth(profileInput, undefined, undefined, countryConfig);
 
-  // Return the optimized expense amount
-  return optimizationResult.optimalExpense;
+  return optimizationResult.feasible ? optimizationResult.optimalExpense : 0;
 }
 
 /**

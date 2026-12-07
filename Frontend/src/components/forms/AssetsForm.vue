@@ -10,7 +10,7 @@
       :is-valid="validation.isFieldValid('propertyAssets', propertyAssets)"
       :is-touched="validation.isFieldTouched('propertyAssets')"
       :error-message="validation.getFieldErrorMessage('propertyAssets')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'propertyAssets')"
       @update:value="updateField('propertyAssets', $event)"
       @focus="handleFieldFocus"
@@ -29,7 +29,7 @@
       :is-valid="validation.isFieldValid('savings', savings)"
       :is-touched="validation.isFieldTouched('savings')"
       :error-message="validation.getFieldErrorMessage('savings')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'savings')"
       @update:value="updateField('savings', $event)"
       @focus="handleFieldFocus"
@@ -48,7 +48,7 @@
       :is-valid="validation.isFieldValid('mortgageBalance', mortgageBalance)"
       :is-touched="validation.isFieldTouched('mortgageBalance')"
       :error-message="validation.getFieldErrorMessage('mortgageBalance')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'mortgageBalance')"
       @update:value="updateField('mortgageBalance', $event)"
       @focus="handleFieldFocus"
@@ -67,7 +67,7 @@
       :is-valid="validation.isFieldValid('primaryHomeValue', primaryHomeValue)"
       :is-touched="validation.isFieldTouched('primaryHomeValue')"
       :error-message="validation.getFieldErrorMessage('primaryHomeValue')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'primaryHomeValue')"
       @update:value="updateField('primaryHomeValue', $event)"
       @focus="handleFieldFocus"
@@ -100,6 +100,23 @@
           </select>
         </label>
 
+        <FormInputWithButtons
+          field-id="reverseMortgageStartAge"
+          :label="$t('form.assets.reverse_mortgage.start_age')"
+          :value="reverseMortgagePlan.startAge"
+          :help-text="$t('form.assets.reverse_mortgage.start_age_help', { minimumAge: minimumReverseMortgageAge })"
+          :is-valid="validation.isFieldValid('reverseMortgageStartAge', reverseMortgagePlan.startAge)"
+          :is-touched="validation.isFieldTouched('reverseMortgageStartAge')"
+          :error-message="$t(isHeas ? 'planner.validation.heas_age' : 'form.assets.reverse_mortgage.start_age_minimum_error')"
+          :format-value="formatNumber"
+          :parse-value="formatting.parseField.bind(null, 'reverseMortgageStartAge')"
+          @update:value="updateReverseMortgageField('startAge', $event)"
+          @focus="handleFieldFocus"
+          @blur="handleFieldBlur"
+          @enter="handleFieldEnter"
+          @adjust="handleFieldAdjust"
+        />
+
         <template v-if="isHeas">
           <small class="help-text reverse-mortgage-intro">{{ $t('form.assets.reverse_mortgage.heas_help') }}</small>
           <FormInputWithButtons
@@ -110,7 +127,7 @@
             :is-valid="true"
             :is-touched="false"
             :error-message="''"
-            :format-value="fmt"
+            :format-value="formatInput"
             :parse-value="formatting.parseField.bind(null, 'reverseMortgageGovernmentFortnightlyPayment')"
             @update:value="updateReverseMortgageField('governmentFortnightlyPayment', $event)"
             @focus="handleFieldFocus"
@@ -126,7 +143,7 @@
             :is-valid="true"
             :is-touched="false"
             :error-message="''"
-            :format-value="fmt"
+            :format-value="formatInput"
             :parse-value="formatting.parseField.bind(null, 'reverseMortgageGovernmentAdvancePayment')"
             @update:value="updateReverseMortgageField('governmentAdvancePayment', $event)"
             @focus="handleFieldFocus"
@@ -142,7 +159,7 @@
             :is-valid="true"
             :is-touched="false"
             :error-message="''"
-            :format-value="fmt"
+            :format-value="formatInput"
             :parse-value="formatting.parseField.bind(null, 'reverseMortgageGovernmentMaximumLoan')"
             @update:value="updateReverseMortgageField('governmentMaximumLoan', $event)"
             @focus="handleFieldFocus"
@@ -153,22 +170,6 @@
         </template>
 
         <template v-else>
-          <FormInputWithButtons
-          field-id="reverseMortgageStartAge"
-          :label="$t('form.assets.reverse_mortgage.start_age')"
-          :value="reverseMortgagePlan.startAge"
-          :help-text="$t('form.assets.reverse_mortgage.start_age_help')"
-          :is-valid="validation.isFieldValid('reverseMortgageStartAge', reverseMortgagePlan.startAge)"
-          :is-touched="validation.isFieldTouched('reverseMortgageStartAge')"
-          :error-message="validation.getFieldErrorMessage('reverseMortgageStartAge')"
-          :format-value="formatNumber"
-          :parse-value="formatting.parseField.bind(null, 'reverseMortgageStartAge')"
-          @update:value="updateReverseMortgageField('startAge', $event)"
-          @focus="handleFieldFocus"
-          @blur="handleFieldBlur"
-          @enter="handleFieldEnter"
-          @adjust="handleFieldAdjust"
-          />
         <FormInputWithButtons
           field-id="reverseMortgageInitialDrawdown"
           :label="$t('form.assets.reverse_mortgage.initial_drawdown')"
@@ -177,7 +178,7 @@
           :is-valid="validation.isFieldValid('reverseMortgageInitialDrawdown', reverseMortgagePlan.initialDrawdown)"
           :is-touched="validation.isFieldTouched('reverseMortgageInitialDrawdown')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageInitialDrawdown')"
-          :format-value="fmt"
+          :format-value="formatInput"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageInitialDrawdown')"
           @update:value="updateReverseMortgageField('initialDrawdown', $event)"
           @focus="handleFieldFocus"
@@ -193,7 +194,7 @@
           :is-valid="validation.isFieldValid('reverseMortgageScheduledAnnualDrawdown', reverseMortgagePlan.scheduledAnnualDrawdown)"
           :is-touched="validation.isFieldTouched('reverseMortgageScheduledAnnualDrawdown')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageScheduledAnnualDrawdown')"
-          :format-value="fmt"
+          :format-value="formatInput"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageScheduledAnnualDrawdown')"
           @update:value="updateReverseMortgageField('scheduledAnnualDrawdown', $event)"
           @focus="handleFieldFocus"
@@ -209,7 +210,6 @@
           :is-valid="validation.isFieldValid('reverseMortgageDrawdownGrowthRate', reverseMortgagePlan.drawdownGrowthRate)"
           :is-touched="validation.isFieldTouched('reverseMortgageDrawdownGrowthRate')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageDrawdownGrowthRate')"
-          :show-formatted-on-focus="true"
           :format-value="formatPercentage"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageDrawdownGrowthRate')"
           @update:value="updateReverseMortgageField('drawdownGrowthRate', $event)"
@@ -226,7 +226,6 @@
           :is-valid="validation.isFieldValid('reverseMortgageAnnualInterestRate', reverseMortgagePlan.annualInterestRate)"
           :is-touched="validation.isFieldTouched('reverseMortgageAnnualInterestRate')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageAnnualInterestRate')"
-          :show-formatted-on-focus="true"
           :format-value="formatPercentage"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageAnnualInterestRate')"
           @update:value="updateReverseMortgageField('annualInterestRate', $event)"
@@ -243,7 +242,7 @@
           :is-valid="validation.isFieldValid('reverseMortgageAnnualFee', reverseMortgagePlan.annualFee)"
           :is-touched="validation.isFieldTouched('reverseMortgageAnnualFee')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageAnnualFee')"
-          :format-value="fmt"
+          :format-value="formatInput"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageAnnualFee')"
           @update:value="updateReverseMortgageField('annualFee', $event)"
           @focus="handleFieldFocus"
@@ -259,7 +258,7 @@
           :is-valid="validation.isFieldValid('reverseMortgageSetupFee', reverseMortgagePlan.setupFee)"
           :is-touched="validation.isFieldTouched('reverseMortgageSetupFee')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageSetupFee')"
-          :format-value="fmt"
+          :format-value="formatInput"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageSetupFee')"
           @update:value="updateReverseMortgageField('setupFee', $event)"
           @focus="handleFieldFocus"
@@ -275,7 +274,7 @@
           :is-valid="validation.isFieldValid('reverseMortgageAnnualRepayment', reverseMortgagePlan.annualRepayment)"
           :is-touched="validation.isFieldTouched('reverseMortgageAnnualRepayment')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageAnnualRepayment')"
-          :format-value="fmt"
+          :format-value="formatInput"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageAnnualRepayment')"
           @update:value="updateReverseMortgageField('annualRepayment', $event)"
           @focus="handleFieldFocus"
@@ -291,7 +290,6 @@
           :is-valid="validation.isFieldValid('reverseMortgageRepaymentGrowthRate', reverseMortgagePlan.repaymentGrowthRate)"
           :is-touched="validation.isFieldTouched('reverseMortgageRepaymentGrowthRate')"
           :error-message="validation.getFieldErrorMessage('reverseMortgageRepaymentGrowthRate')"
-          :show-formatted-on-focus="true"
           :format-value="formatPercentage"
           :parse-value="formatting.parseField.bind(null, 'reverseMortgageRepaymentGrowthRate')"
           @update:value="updateReverseMortgageField('repaymentGrowthRate', $event)"
@@ -323,7 +321,7 @@
       :is-valid="true"
       :is-touched="false"
       :error-message="''"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'krPensionBalance')"
       @update:value="updateField('krPensionBalance', $event)"
       @focus="handleFieldFocus"
@@ -343,7 +341,7 @@
       :is-valid="validation.isFieldValid('superannuationBalance', superannuationBalance)"
       :is-touched="validation.isFieldTouched('superannuationBalance')"
       :error-message="validation.getFieldErrorMessage('superannuationBalance')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'superannuationBalance')"
       @update:value="updateField('superannuationBalance', $event)"
       @focus="handleFieldFocus"
@@ -363,7 +361,7 @@
       :is-valid="validation.isFieldValid('partnerSuperBalance', partnerSuperBalance)"
       :is-touched="validation.isFieldTouched('partnerSuperBalance')"
       :error-message="validation.getFieldErrorMessage('partnerSuperBalance')"
-      :format-value="fmt"
+      :format-value="formatInput"
       :parse-value="formatting.parseField.bind(null, 'partnerSuperBalance')"
       @update:value="updateField('partnerSuperBalance', $event)"
       @focus="handleFieldFocus"
@@ -399,11 +397,14 @@ import { useFormValidation } from '../../composables/useFormValidation';
 import { useFieldFormatting } from '../../composables/useFieldFormatting';
 import { formatCurrency, formatNumber, formatPercentage } from '../../utils/formatters';
 import { useLocaleStore } from '../../store/locale';
+import { getReverseMortgageMinimumAge } from '../../utils/plannerDraft';
 import type { ReverseMortgagePlan } from '../../utils/models/FinancialTypes';
 
 const localeStore = useLocaleStore();
+const { t } = useI18n();
 const locale = computed(() => localeStore.locale);
 const fmt = (value: number) => formatCurrency(value, locale.value);
+const formatInput = (value: number) => formatCurrency(value, locale.value, 12);
 
 interface AssetsData {
   propertyAssets: number;
@@ -439,15 +440,14 @@ const partnerSuperBalance = computed(() => props.modelValue.partnerSuperBalance)
 const krPensionBalance = computed(() => props.modelValue.krPensionBalance ?? 0);
 const reverseMortgagePlan = computed(() => props.modelValue.reverseMortgagePlan);
 const isHeas = computed(() => reverseMortgagePlan.value.productType === 'heas');
-const { t } = useI18n();
 const relationshipStatus = computed(() => props.relationshipStatus ?? 'single');
-const currentAge = computed(() => props.currentAge ?? 18);
-const deathAge = computed(() => props.deathAge ?? 120);
+const minimumReverseMortgageAge = computed(() => getReverseMortgageMinimumAge(reverseMortgagePlan.value.productType));
 
 // Calculate wealth summaries
 const netPropertyWealth = computed(() => propertyAssets.value + primaryHomeValue.value - mortgageBalance.value);
 const totalNetWealth = computed(() =>
-  propertyAssets.value + primaryHomeValue.value + savings.value + superannuationBalance.value + partnerSuperBalance.value + krPensionBalance.value - mortgageBalance.value
+  propertyAssets.value + primaryHomeValue.value + savings.value + superannuationBalance.value +
+  (relationshipStatus.value === 'couple' ? partnerSuperBalance.value : 0) + krPensionBalance.value - mortgageBalance.value
 ); // krPensionBalance shown separately in form; folded into superannuationBalance for calculations
 
 // Setup validation
@@ -455,9 +455,7 @@ const validation = useFormValidation();
 validation.setupStandardFinancialValidation({
   currentAge: computed(() => 30), // Not needed for this section
   retireAge: computed(() => 65), // Not needed for this section
-  deathAge: computed(() => 90), // Not needed for this section
-  disposableIncome: computed(() => 0), // Not needed for this section
-  zeroNetWorthAtDeath: computed(() => false) // Not needed for this section
+  deathAge: computed(() => 90) // Not needed for this section
 });
 
 const reverseMortgageAmountFields = [
@@ -483,10 +481,10 @@ reverseMortgageRateFields.forEach(([fieldName, displayName]) => {
 });
 validation.addValidationRule({
   fieldName: 'reverseMortgageStartAge',
-  validator: (value: number) => typeof value === 'number' && value >= 60 && value >= currentAge.value && value <= deathAge.value,
+  validator: (value: number) => Number.isInteger(value) &&
+    value >= Math.max(minimumReverseMortgageAge.value, props.currentAge ?? 18) && value <= (props.deathAge ?? 120),
   errorMessage: t('form.assets.reverse_mortgage.start_age_minimum_error')
 });
-
 // Setup field formatting
 const formatting = useFieldFormatting();
 formatting.setStandardFinancialRules();

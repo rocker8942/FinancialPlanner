@@ -183,6 +183,7 @@ function minimizeFinancialData(data: any): any {
  * @returns Complete financial profile with defaults restored
  */
 function restoreFinancialData(minimizedData: any): any {
+  if (!minimizedData || typeof minimizedData !== 'object' || Array.isArray(minimizedData)) return null;
   return {
     ...DEFAULT_FINANCIAL_PROFILE,
     ...minimizedData

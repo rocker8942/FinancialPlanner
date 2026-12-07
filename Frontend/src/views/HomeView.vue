@@ -7,15 +7,25 @@
     </div>
     <div class="dashboard-main">
       <div class="dashboard-center">
+        <h2 ref="resultsHeading" class="results-heading" tabindex="-1">{{ t('planner.results') }}</h2>
+        <p v-if="status.blocked" class="results-notice" role="status">{{ t('planner.stale') }}</p>
+        <p v-else-if="status.source === 'defaults'" class="results-notice" role="status">{{ t('planner.default_estimate') }}</p>
+        <p v-else-if="status.source === 'shared'" class="results-notice">{{ t('planner.shared_results') }}</p>
         <SummaryCards
           v-if="projection.length > 0"
           :projection="projection"
           :current-age="currentProfile?.currentAge || 30"
           :retirement-age="currentProfile?.retireAge || 65"
           :show-inflation-adjusted="showInflationAdjusted"
-          :optimal-expense="optimalExpense"
           :cpi-growth-rate="currentProfile?.cpiGrowthRate ?? 0.025"
           :reverse-mortgage-enabled="currentProfile?.reverseMortgagePlan?.enabled === true"
+        />
+        <PlanComparison
+          v-if="currentProfile"
+          :key="localeStore.locale"
+          :profile="currentProfile"
+          :projection="projection"
+          :blocked="status.blocked"
         />
         <NetWealthChart
           :projection="projection"
@@ -29,119 +39,122 @@
         />
       </div>
       <div class="dashboard-right">
-        <AssetInputFormRefactored @update="onProfileUpdate" :urlParams="urlParams" />
+        <section v-if="showStarterGuide" class="starter-guide" aria-labelledby="starter-heading">
+          <h2 id="starter-heading">{{ t('planner.starter.title') }}</h2>
+          <ul>
+            <li>{{ t('planner.starter.ages') }}</li>
+            <li>{{ t('planner.starter.balances') }}</li>
+            <li>{{ t('planner.starter.income') }}</li>
+          </ul>
+          <p>{{ t('planner.starter.optional') }}</p>
+          <button type="button" class="mobile-results" @click="showResults">{{ t('planner.view_results') }}</button>
+        </section>
+        <div v-else class="form-intro">
+          <button type="button" class="mobile-results" @click="showResults">{{ t('planner.view_results') }}</button>
+        </div>
+        <AssetInputFormRefactored
+          :shared-draft="sharedDraft"
+          :spendable-income="projection[0]?.spendableIncome ?? 0"
+          @update="onProfileUpdate"
+          @status="status = $event"
+          @close-preview="closePreview"
+          @show-results="showResults"
+        />
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
 import NetWealthChart from '../components/NetWealthChart.vue';
 import AssetInputFormRefactored from '../components/AssetInputFormRefactored.vue';
 import SummaryCards from '../components/SummaryCards.vue';
+import PlanComparison from '../components/PlanComparison.vue';
 import { calculateFinancialPlanModular, auCountryConfig, krCountryConfig } from '../utils/calculations/financialPlanOrchestrator';
-import { optimizeExpenseToZeroNetWorth } from '../utils/calculations/expenseOptimizer';
 import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { YearlyWealth } from '../utils/models/FinancialTypes';
 import { parseSecureUrlFragment } from '../utils/encryption';
+import { parsePlannerNumber } from '../utils/plannerDraft';
+import { claimStarterGuideVisit } from '../utils/starterGuide';
 
 const projection = ref<YearlyWealth[]>([]);
 const currentProfile = ref<FinancialProfile | null>(null);
-const optimalExpense = ref(0);
 const showInflationAdjusted = ref(true);
 const route = useRoute();
-const urlParams = ref<Partial<FinancialProfile>>({});
+const router = useRouter();
 const localeStore = useLocaleStore();
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
+const status = ref<{ source: 'defaults' | 'saved' | 'shared' | 'edited'; blocked: boolean }>({ source: 'defaults', blocked: false });
+const resultsHeading = ref<HTMLElement | null>(null);
 
 function onProfileUpdate(profile: FinancialProfile) {
+  const plan = calculateFinancialPlanModular(profile, countryConfig.value);
   currentProfile.value = profile;
-  if (profile) {
-      const plan = calculateFinancialPlanModular(profile, countryConfig.value);
-      projection.value = plan.projection;
-      optimalExpense.value = optimizeExpenseToZeroNetWorth(profile, undefined, undefined, countryConfig.value).optimalExpense;
-  } else {
-    projection.value = [];
-    optimalExpense.value = 0;
-  }
+  projection.value = plan.projection;
 }
 
-function parseUrlParameters() {
-  let params: Partial<FinancialProfile> = {};
-  
-  // First, try to parse encrypted fragment (new secure format)
-  const fragment = window.location.hash.substring(1); // Remove # from fragment
-  if (fragment) {
-    try {
-      const encryptedData = parseSecureUrlFragment<Partial<FinancialProfile>>(fragment);
-      if (encryptedData) {
-        params = encryptedData;
-        console.log('Successfully parsed encrypted URL data');
-        urlParams.value = params;
-        return;
-      }
-    } catch (error) {
-      console.warn('Failed to parse encrypted URL fragment, trying legacy format:', error);
-    }
-  }
-  
-  // Fallback to legacy query parameter parsing
-  const query = route.query;
-  
-  // Parse URL parameters and convert to appropriate types
-  if (query.currentAge) params.currentAge = Number(query.currentAge);
-  if (query.retirementAge) params.retireAge = Number(query.retirementAge);
-  if (query.retireAge) params.retireAge = Number(query.retireAge); // Support both variants
-  if (query.super) params.superannuationBalance = Number(query.super);
-  if (query.income) params.salary = Number(query.income);
-  if (query.expense) params.expenses = Number(query.expense);
-  if (query.investmentProperty) params.propertyAssets = Number(query.investmentProperty);
-  if (query.partnerAge) params.partnerAge = Number(query.partnerAge);
-  if (query.partnerRetirementAge) params.partnerRetireAge = Number(query.partnerRetirementAge);
-  if (query.partnerRetireAge) params.partnerRetireAge = Number(query.partnerRetireAge); // Support both variants
-  if (query.savings) params.savings = Number(query.savings);
-  if (query.mortgage) params.mortgageBalance = Number(query.mortgage);
-  if (query.partnerSalary) params.partnerSalary = Number(query.partnerSalary);
-  
-  // Advanced options
-  if (query.deathAge) params.deathAge = Number(query.deathAge);
-  if (query.propertyGrowthRate) params.propertyGrowthRate = Number(query.propertyGrowthRate) / 100;
-  if (query.savingsGrowthRate) params.savingsGrowthRate = Number(query.savingsGrowthRate) / 100;
-  if (query.mortgageRate) params.mortgageRate = Number(query.mortgageRate) / 100;
-  if (query.superannuationRate) params.superannuationRate = Number(query.superannuationRate) / 100;
-  if (query.cpiGrowthRate) params.cpiGrowthRate = Number(query.cpiGrowthRate) / 100;
-  if (query.propertyRentalYield) params.propertyRentalYield = Number(query.propertyRentalYield) / 100;
-  
-  // Automatically set relationship status to "couple" if any partner parameters are provided
-  const hasPartnerParams = query.partnerAge || query.partnerRetirementAge || query.partnerRetireAge || query.partnerSalary;
-  if (hasPartnerParams) {
-    params.relationshipStatus = 'couple';
-  }
-  
-  if (Object.keys(params).length > 0) {
-    console.log('Parsed legacy URL parameters');
-  }
-  
-  urlParams.value = params;
+function showResults() {
+  resultsHeading.value?.focus();
+  resultsHeading.value?.scrollIntoView({ block: 'start' });
 }
 
-onMounted(() => {
-  parseUrlParameters();
+const fragment = ref(window.location.hash);
+const syncFragment = () => { fragment.value = window.location.hash; };
+onMounted(() => window.addEventListener('hashchange', syncFragment));
+onUnmounted(() => window.removeEventListener('hashchange', syncFragment));
+watch(() => route.fullPath, syncFragment);
+
+const legacyFields = {
+  currentAge: 'currentAge', retirementAge: 'retireAge', retireAge: 'retireAge',
+  super: 'superannuationBalance', income: 'salary', expense: 'expenses', investmentProperty: 'propertyAssets',
+  partnerAge: 'partnerAge', partnerRetirementAge: 'partnerRetireAge', partnerRetireAge: 'partnerRetireAge',
+  savings: 'savings', mortgage: 'mortgageBalance', partnerSalary: 'partnerSalary', deathAge: 'deathAge',
+  propertyGrowthRate: 'propertyGrowthRate', savingsGrowthRate: 'savingsGrowthRate',
+  mortgageRate: 'mortgageRate', superannuationRate: 'superannuationRate',
+  cpiGrowthRate: 'cpiGrowthRate', propertyRentalYield: 'propertyRentalYield'
+} as const;
+const sharedDraft = computed(() => {
+  if (fragment.value.startsWith('#enc:')) return { data: parseSecureUrlFragment<unknown>(fragment.value.slice(1)) };
+  const data: Record<string, number | string> = {};
+  for (const [queryKey, field] of Object.entries(legacyFields)) {
+    if (!(queryKey in route.query)) continue;
+    const input = route.query[queryKey];
+    const kind = /Rate$|Yield$/.test(field) ? 'percentage' : 'number';
+    data[field] = typeof input === 'string' ? parsePlannerNumber(input, kind) : NaN;
+  }
+  if (['partnerAge', 'partnerRetireAge', 'partnerSalary'].some(key => key in data)) data.relationshipStatus = 'couple';
+  return Object.keys(data).length ? { data } : null;
 });
 
-// Watch for route changes (both query params and hash fragments).
-watch(() => route.query, () => {
-  parseUrlParameters();
+// The starter guide belongs to a newcomer's first ordinary planner visit in this browser.
+// A shared-plan preview neither shows it nor spends that visit.
+const firstPlannerVisit = ref(false);
+let firstVisitResolved = false;
+watch(sharedDraft, shared => {
+  if (shared || firstVisitResolved) return;
+  firstVisitResolved = true;
+  firstPlannerVisit.value = claimStarterGuideVisit();
 }, { immediate: true });
+const showStarterGuide = computed(() => firstPlannerVisit.value && !sharedDraft.value);
 
-watch(() => route.hash, () => {
-  parseUrlParameters();
-}, { immediate: true });
+function dismissRestoredGuide(event: PageTransitionEvent) {
+  if (event.persisted) firstPlannerVisit.value = false;
+}
+
+onMounted(() => window.addEventListener('pageshow', dismissRestoredGuide));
+onUnmounted(() => window.removeEventListener('pageshow', dismissRestoredGuide));
+
+async function closePreview() {
+  const query = { ...route.query };
+  for (const key of Object.keys(legacyFields)) delete query[key];
+  await router.replace({ path: route.path, query, hash: '', force: true });
+  syncFragment();
+}
 </script>
 
 <style scoped>
@@ -157,6 +170,63 @@ watch(() => route.hash, () => {
 .dashboard-header {
   margin-bottom: 0.75rem;
   text-align: left;
+}
+
+.results-heading {
+  margin: 0;
+  color: var(--accent-text);
+  font-size: 1.25rem;
+  scroll-margin-top: 1rem;
+}
+
+.results-notice {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--accent-text);
+  background: var(--bg-card);
+}
+
+.starter-guide {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.75rem 1rem;
+  border-top: 3px solid var(--accent-text);
+  background: var(--bg-card);
+  font-size: 0.875rem;
+}
+
+.starter-guide h2 {
+  margin: 0;
+  color: var(--accent-text);
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.starter-guide ul {
+  padding-inline-start: 1.125rem;
+  margin: 0.5rem 0;
+  list-style: disc;
+}
+
+.starter-guide li + li {
+  margin-top: 0.25rem;
+}
+
+.starter-guide p {
+  margin: 0.5rem 0 0;
+  color: var(--text-secondary);
+}
+
+/* Replaces the guide once it is hidden: only the mobile results button remains, which desktop hides. */
+.form-intro {
+  display: none;
+  width: 100%;
+  padding: 0 1rem;
+  font-size: 0.875rem;
+}
+
+.mobile-results {
+  display: none;
 }
 
 .page-title {
@@ -197,6 +267,15 @@ watch(() => route.hash, () => {
 }
 
 @media (max-width: 1024px) {
+  .form-intro {
+    display: block;
+  }
+
+  .mobile-results {
+    display: inline-block;
+    margin-top: 0.75rem;
+  }
+
   .dashboard-main {
     flex-direction: column;
     gap: 1rem;

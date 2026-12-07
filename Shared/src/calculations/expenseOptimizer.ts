@@ -14,31 +14,20 @@ export function optimizeExpenseToZeroNetWorth(
   tolerance: number = 0.01,
   countryConfig: ICountryConfig = auCountryConfig
 ): OptimizationResult {
-  const years = profile.deathAge - profile.currentAge;
-
-  // Handle edge cases
-  if (years < 1) {
+  if (profile.deathAge <= profile.currentAge) {
+    const plan = calculateFinancialPlanModular(profile, countryConfig);
+    const feasible = satisfiesWorkingCashFlow(profile, plan);
     return {
-      optimalExpense: profile.expenses,
-      finalWealth: 0,
+      feasible,
+      optimalExpense: feasible ? profile.expenses : 0,
+      finalWealth: getOptimizationWealth(plan),
       iterations: 0,
-      converged: false
+      converged: false,
+      limitingFactor: feasible ? 'search-bounds' : 'working-cash-flow'
     };
   }
 
-  // Calculate bounds for binary search
   const searchBounds = calculateOptimizationBounds(profile, countryConfig);
-
-  if (searchBounds.low >= searchBounds.high) {
-    return {
-      optimalExpense: searchBounds.low,
-      finalWealth: 0,
-      iterations: 0,
-      converged: false
-    };
-  }
-
-  // Perform binary search optimization
   return performBinarySearchOptimization(
     profile,
     searchBounds.low,
@@ -126,132 +115,70 @@ function performBinarySearchOptimization(
   let low = initialLow;
   let high = initialHigh;
   let iterations = 0;
-  let optimalExpense = 0;
-  let optimalFinalWealth = Infinity;
+  let limitingFactor: OptimizationResult['limitingFactor'] = 'search-bounds';
+  const evaluate = (expense: number) => {
+    const plan = calculateFinancialPlanModular({ ...profile, expenses: expense }, countryConfig);
+    const finalWealth = getOptimizationWealth(plan);
+    return { expense, finalWealth, feasible: isFinite(finalWealth) && satisfiesWorkingCashFlow(profile, plan) };
+  };
+  const zero = evaluate(0);
+  let best = zero.feasible ? zero : undefined;
+  let reachedTarget = false;
 
-  for (let i = 0; i < maxIterations; i++) {
-    iterations = i + 1;
-    const mid = (low + high) / 2;
-
-    // Test this expense level
-    const testProfile = { ...profile, expenses: mid };
-    const plan = calculateFinancialPlanModular(testProfile, countryConfig);
-
-    // Guard against NaN from missing profile fields (e.g. undefined superannuationRate)
-    const finalNetWorth = getOptimizationWealth(plan);
-
-    // Check cash flow sustainability during working years using actual simulation results.
-    // For house purchase scenarios, raw savings can go deeply negative after the down payment
-    // but the person holds the home as an asset. Use total net wealth (savings + super + property equity)
-    // to assess sustainability — not raw savings alone.
-    const workingYears = plan.projection.filter(y => y.age <= profile.retireAge);
-    const currentLiquidAssets = Math.max(0, profile.savings - profile.mortgageBalance + profile.superannuationBalance);
-    // Guard each field against NaN individually — superannuationBalance can be NaN in edge cases
-    // (e.g. KR NPS calculation with near-zero income). Treating NaN super as 0 keeps the
-    // liquid-savings check correct while not poisoning the total.
-    const minWorkingAssets = workingYears.length > 0
-      ? Math.min(...workingYears.map(y => {
-          const raw = isFinite(y.rawSavings) ? y.rawSavings : 0;
-          const sup = isFinite(y.superannuationBalance) ? y.superannuationBalance : 0;
-          const propEquity = isFinite(y.propertyAssets) && isFinite(y.mortgageBalance)
-            ? Math.max(0, y.propertyAssets - y.mortgageBalance)
-            : 0;
-          return raw + sup + propEquity;
-        }))
-      : 0;
-    const overdraftTolerance = Math.max(currentLiquidAssets * 0.02, 1000);
-    const isCashFlowSustainable = minWorkingAssets >= -overdraftTolerance;
-
-    // Track the result closest to zero net worth, but only if cash flow is sustainable
-    if (isCashFlowSustainable && Math.abs(finalNetWorth) < Math.abs(optimalFinalWealth)) {
-      optimalExpense = mid;
-      optimalFinalWealth = finalNetWorth;
+  while (iterations < maxIterations && high > low) {
+    iterations++;
+    const candidate = evaluate((low + high) / 2);
+    if (candidate.feasible && (!best || Math.abs(candidate.finalWealth) < Math.abs(best.finalWealth))) {
+      best = candidate;
     }
-
-    // Check convergence
-    if (Math.abs(high - low) < tolerance) {
-      break;
-    }
-
-    // Modified binary search logic that considers cash flow sustainability
-    if (!isCashFlowSustainable) {
-      // Cash flow not sustainable, reduce expense
-      high = mid;
-    } else if (finalNetWorth > tolerance) {
-      // Cash flow sustainable and still have wealth left, can increase expense
-      low = mid;
-    } else if (finalNetWorth < -tolerance) {
-      // Spending creates negative final wealth, reduce expense
-      high = mid;
+    if (!candidate.feasible) {
+      high = candidate.expense;
+      limitingFactor = 'working-cash-flow';
+    } else if (candidate.finalWealth > tolerance) {
+      low = candidate.expense;
+    } else if (candidate.finalWealth < -tolerance) {
+      high = candidate.expense;
+      limitingFactor = undefined;
     } else {
-      // Very close to zero net worth and sustainable - we found our target
-      optimalExpense = mid;
+      reachedTarget = true;
+      limitingFactor = undefined;
       break;
     }
+    if (high - low < tolerance) break;
   }
 
-  // If we couldn't find a sustainable solution, fall back to a conservative
-  // estimate based on actual disposable income rather than the upper bound
-  // (which may be inflated when starting assets are near zero).
-  if (optimalExpense === 0) {
-    // Use the low end of the search — it's the last value that didn't make
-    // things worse, so it's a safer starting point than the upper bound.
-    optimalExpense = low > 0 ? low : initialHigh * 0.1;
-    const fallbackPlan = calculateFinancialPlanModular({ ...profile, expenses: optimalExpense }, countryConfig);
-    optimalFinalWealth = getOptimizationWealth(fallbackPlan);
+  let recommendation = best ? evaluate(Math.round(best.expense)) : zero;
+  if (!recommendation.feasible && best) {
+    limitingFactor = 'working-cash-flow';
+    recommendation = evaluate(Math.floor(best.expense));
+    if (!recommendation.feasible) recommendation = zero;
   }
-
-  // Fallback validation and final safety check
-  const result = validateOptimizationResult(profile, optimalExpense, optimalFinalWealth, countryConfig);
 
   return {
-    optimalExpense: result.expense,
-    finalWealth: result.finalWealth,
+    feasible: recommendation.feasible,
+    optimalExpense: recommendation.expense,
+    finalWealth: recommendation.finalWealth,
     iterations,
-    converged: Math.abs(high - low) < tolerance
+    converged: reachedTarget || (iterations > 0 && high - low < tolerance),
+    limitingFactor: recommendation.feasible ? limitingFactor : 'working-cash-flow'
   };
 }
 
-/**
- * Validate and potentially adjust optimization result
- */
-function validateOptimizationResult(
+function satisfiesWorkingCashFlow(
   profile: FinancialProfile,
-  bestExpense: number,
-  bestFinalWealth: number,
-  countryConfig: ICountryConfig = auCountryConfig
-): { expense: number; finalWealth: number } {
-  const totalAvailableResources = calculateAvailableResourcesForOptimization(profile, countryConfig);
-  const years = profile.deathAge - profile.currentAge;
-
-  // If binary search resulted in 0 but we have income, use simple calculation
-  if (bestExpense <= 0 && hasMeaningfulIncomeStreams(profile, countryConfig)) {
-    const averageIncome = calculateAverageAnnualIncome(profile, countryConfig);
-    // Use a conservative approach: spend average annual income but preserve some buffer
-    const fallbackExpense = Math.min(averageIncome * 0.8, totalAvailableResources / years * 0.9);
-
-    // Remove income cap from fallback - let optimization work properly
-
-    return {
-      expense: Math.max(0, Math.round(fallbackExpense)),
-      finalWealth: 0 // Estimate
-    };
-  }
-
-  const base = countryConfig.defaults.currencyBaseAmount;
-
-  // Final sanity check: ensure the result is reasonable
-  let finalExpense = Math.max(0, Math.round(bestExpense));
-
-  // Additional validation: if we still have 0 but significant resources, return a minimum
-  if (finalExpense === 0 && totalAvailableResources > base) {
-    finalExpense = Math.round(totalAvailableResources / years * 0.5);
-  }
-
-  return {
-    expense: finalExpense,
-    finalWealth: bestFinalWealth
-  };
+  plan: ReturnType<typeof calculateFinancialPlanModular>
+): boolean {
+  const currentLiquidAssets = Math.max(0, profile.savings - profile.mortgageBalance + profile.superannuationBalance);
+  const overdraftTolerance = Math.max(currentLiquidAssets * 0.02, 1000);
+  return plan.projection.filter(year => year.age <= profile.retireAge).every(year => {
+    const savings = isFinite(year.rawSavings) ? year.rawSavings : 0;
+    const superannuation = isFinite(year.superannuationBalance) ? year.superannuationBalance : 0;
+    // A house purchase may reduce cash while adding property equity.
+    const propertyEquity = isFinite(year.propertyAssets) && isFinite(year.mortgageBalance)
+      ? Math.max(0, year.propertyAssets - year.mortgageBalance)
+      : 0;
+    return savings + superannuation + propertyEquity >= -overdraftTolerance;
+  });
 }
 
 export function calculateAvailableResourcesForOptimization(
@@ -327,7 +254,8 @@ export function canSupportExpenseLevel(
 }
 
 /**
- * Get expense level that would deplete assets at a specific age
+ * Return the legacy numeric expense estimate at the target age.
+ * Zero can mean the age is outside the horizon or no feasible expense was found.
  */
 export function getExpenseForAssetDepletionAge(
   profile: FinancialProfile,
@@ -342,5 +270,5 @@ export function getExpenseForAssetDepletionAge(
   const modifiedProfile = { ...profile, deathAge: targetDepletionAge };
 
   const result = optimizeExpenseToZeroNetWorth(modifiedProfile, maxIterations);
-  return result.optimalExpense;
+  return result.feasible ? result.optimalExpense : 0;
 }

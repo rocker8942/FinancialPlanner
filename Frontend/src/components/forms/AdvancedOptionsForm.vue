@@ -23,12 +23,11 @@
       :label="$t('form.advanced.property_growth_label')"
       :value="propertyGrowthRate"
       :placeholder="$t('form.advanced.property_growth_label')"
-      :help-text="$t('form.advanced.property_growth_help')"
+      :help-text="$t('form.advanced.property_growth_help', { rate: formatPercentage(defaultPropertyGrowth) })"
       :increment-step="0.005"
       :is-valid="validation.isFieldValid('propertyGrowthRate', propertyGrowthRate)"
       :is-touched="validation.isFieldTouched('propertyGrowthRate')"
       :error-message="validation.getFieldErrorMessage('propertyGrowthRate')"
-      :show-formatted-on-focus="true"
       :format-value="formatting.formatField.bind(null, 'propertyGrowthRate')"
       :parse-value="formatting.parseField.bind(null, 'propertyGrowthRate')"
       @update:value="updateField('propertyGrowthRate', $event)"
@@ -48,7 +47,6 @@
       :is-valid="validation.isFieldValid('propertyRentalYield', propertyRentalYield)"
       :is-touched="validation.isFieldTouched('propertyRentalYield')"
       :error-message="validation.getFieldErrorMessage('propertyRentalYield')"
-      :show-formatted-on-focus="true"
       :format-value="formatting.formatField.bind(null, 'propertyRentalYield')"
       :parse-value="formatting.parseField.bind(null, 'propertyRentalYield')"
       @update:value="updateField('propertyRentalYield', $event)"
@@ -68,7 +66,6 @@
       :is-valid="validation.isFieldValid('savingsGrowthRate', savingsGrowthRate)"
       :is-touched="validation.isFieldTouched('savingsGrowthRate')"
       :error-message="validation.getFieldErrorMessage('savingsGrowthRate')"
-      :show-formatted-on-focus="true"
       :format-value="formatting.formatField.bind(null, 'savingsGrowthRate')"
       :parse-value="formatting.parseField.bind(null, 'savingsGrowthRate')"
       @update:value="updateField('savingsGrowthRate', $event)"
@@ -88,7 +85,6 @@
       :is-valid="validation.isFieldValid('mortgageRate', mortgageRate)"
       :is-touched="validation.isFieldTouched('mortgageRate')"
       :error-message="validation.getFieldErrorMessage('mortgageRate')"
-      :show-formatted-on-focus="true"
       :format-value="formatting.formatField.bind(null, 'mortgageRate')"
       :parse-value="formatting.parseField.bind(null, 'mortgageRate')"
       @update:value="updateField('mortgageRate', $event)"
@@ -109,7 +105,6 @@
       :is-valid="validation.isFieldValid('superannuationRate', superannuationRate)"
       :is-touched="validation.isFieldTouched('superannuationRate')"
       :error-message="validation.getFieldErrorMessage('superannuationRate')"
-      :show-formatted-on-focus="true"
       :format-value="formatting.formatField.bind(null, 'superannuationRate')"
       :parse-value="formatting.parseField.bind(null, 'superannuationRate')"
       @update:value="updateField('superannuationRate', $event)"
@@ -129,7 +124,6 @@
       :is-valid="validation.isFieldValid('cpiGrowthRate', cpiGrowthRate)"
       :is-touched="validation.isFieldTouched('cpiGrowthRate')"
       :error-message="validation.getFieldErrorMessage('cpiGrowthRate')"
-      :show-formatted-on-focus="true"
       :format-value="formatting.formatField.bind(null, 'cpiGrowthRate')"
       :parse-value="formatting.parseField.bind(null, 'cpiGrowthRate')"
       @update:value="updateField('cpiGrowthRate', $event)"
@@ -152,7 +146,7 @@
       :is-touched="false"
       :error-message="''"
       :format-value="(v: number) => String(Math.round(v))"
-      :parse-value="(v: string) => Math.max(0, Math.min(40, parseInt(v) || 0))"
+      :parse-value="parsePlannerNumber"
       @update:value="updateField('userNpsContributionYears', $event)"
       @focus="handleFieldFocus"
       @blur="handleFieldBlur"
@@ -172,7 +166,7 @@
       :is-touched="false"
       :error-message="''"
       :format-value="(v: number) => String(Math.round(v))"
-      :parse-value="(v: string) => Math.max(0, Math.min(40, parseInt(v) || 0))"
+      :parse-value="parsePlannerNumber"
       @update:value="updateField('partnerNpsContributionYears', $event)"
       @focus="handleFieldFocus"
       @blur="handleFieldBlur"
@@ -200,6 +194,9 @@ import FormInputWithButtons from './FormInputWithButtons.vue';
 import { useFormValidation } from '../../composables/useFormValidation';
 import { useFieldFormatting } from '../../composables/useFieldFormatting';
 import { useLocaleStore } from '../../store/locale';
+import { formStorageService } from '../../services/formStorageService';
+import { formatPercentage } from '../../utils/formatters';
+import { parsePlannerNumber } from '../../utils/plannerDraft';
 
 const localeStore = useLocaleStore();
 const locale = computed(() => localeStore.locale);
@@ -248,9 +245,7 @@ const validation = useFormValidation();
 validation.setupStandardFinancialValidation({
   currentAge: computed(() => 30), // Not needed for this section
   retireAge: retireAge,
-  deathAge: deathAge,
-  disposableIncome: computed(() => 0), // Not needed for this section
-  zeroNetWorthAtDeath: computed(() => false) // Not needed for this section
+  deathAge: deathAge
 });
 
 // Add rental yield validation
@@ -273,15 +268,7 @@ formatting.updateFormattingRule('propertyRentalYield', {
   decimalPlaces: 1
 });
 
-// Default values for reset functionality
-const defaultValues = {
-  propertyGrowthRate: 0.03, // 3%
-  propertyRentalYield: 0.033, // 3.3%
-  savingsGrowthRate: 0.025, // 2.5%
-  mortgageRate: 0.06, // 6%
-  superannuationRate: 0.07, // 7%
-  cpiGrowthRate: 0.03, // 3%
-};
+const defaultPropertyGrowth = formStorageService.getDefaultValues().propertyGrowthRate;
 
 // Field update handlers
 const updateField = (fieldName: string, value: any): void => {
@@ -294,12 +281,6 @@ const updateField = (fieldName: string, value: any): void => {
 };
 
 const resetToDefaults = (): void => {
-  // Update multiple fields with default values
-  const updated = {
-    ...props.modelValue,
-    ...defaultValues
-  };
-  emit('update:modelValue', updated);
   emit('reset-defaults');
 };
 

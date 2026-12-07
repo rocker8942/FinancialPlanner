@@ -22,7 +22,9 @@ export function calculateIncomeComponents(
 
   // Apply CPI growth to salaries each year
   const cpiAdjustedUserSalary = profile.salary * Math.pow(1 + profile.cpiGrowthRate, yearsFromStart);
-  const cpiAdjustedPartnerSalary = profile.partnerSalary * Math.pow(1 + profile.cpiGrowthRate, yearsFromStart);
+  const cpiAdjustedPartnerSalary = profile.relationshipStatus === 'couple'
+    ? profile.partnerSalary * Math.pow(1 + profile.cpiGrowthRate, yearsFromStart)
+    : 0;
 
   // Determine if salaries are active based on retirement ages
   const currentUserSalary = age <= profile.retireAge ? cpiAdjustedUserSalary : 0;
@@ -194,7 +196,7 @@ function calculatePensionIncome(
 
   // Pass base salaries (today's dollars); cpiAdjustmentFactor applied to pension output below.
   const userPreRetirementSalary = profile.salary;
-  const partnerPreRetirementSalary = profile.partnerSalary;
+  const partnerPreRetirementSalary = profile.relationshipStatus === 'couple' ? profile.partnerSalary : 0;
 
   const currentYear = new Date().getFullYear();
   const pensionAmounts = countryConfig.pension.getPensionAmounts({

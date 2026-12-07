@@ -147,6 +147,8 @@ export function calculateFinancialPlanModular(
       pensionIncome: incomeResult.incomeComponents.totalPensionIncome,
       totalIncome: incomeResult.incomeComponents.displayTotalIncome,
       expenses: cpiAdjustedExpenses,
+      spendableIncome: incomeResult.incomeComponents.spendableIncome,
+      fundingShortfall: Math.max(0, -assetState.savings),
       lifeEventImpact,
       housePurchaseOccurred: housePurchaseOccurred || undefined,
       ...buildReverseMortgageYearlyFields(reverseMortgageYear?.year),

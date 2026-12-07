@@ -38,9 +38,9 @@
           </svg>
         </div>
         <div class="summary-text">
-          <h3 class="summary-title">{{ $t('summary.optimal_expense') }}</h3>
-          <p class="summary-value">{{ fmt(optimalExpense) }}</p>
-          <p class="summary-subtitle">{{ $t('summary.optimal_subtitle') }}</p>
+          <h3 class="summary-title">{{ $t('planner.end_assets') }}</h3>
+          <p class="summary-value">{{ fmt(endFinancialAssets) }}</p>
+          <p class="summary-subtitle">{{ $t('summary.retirement_at_age', { age: endAge }) }}</p>
         </div>
       </div>
     </div>
@@ -109,7 +109,6 @@ interface SummaryProps {
   currentAge: number;
   retirementAge: number;
   showInflationAdjusted: boolean;
-  optimalExpense: number;
   cpiGrowthRate: number;
   reverseMortgageEnabled?: boolean;
 }
@@ -120,6 +119,11 @@ const fmt = (value: number) => formatCurrency(value, localeStore.locale);
 const reverseMortgageEnabled = computed(() => props.reverseMortgageEnabled === true);
 
 const reverseMortgageAtEnd = computed(() => props.projection[props.projection.length - 1]);
+const endAge = computed(() => reverseMortgageAtEnd.value?.age);
+const endFinancialAssets = computed(() => {
+  const row = reverseMortgageAtEnd.value;
+  return props.showInflationAdjusted ? row?.inflationAdjustedSavings ?? row?.savings ?? 0 : row?.savings ?? 0;
+});
 const reverseMortgageDebt = computed(() => reverseMortgageAtEnd.value?.reverseMortgageCappedSettlementDebt ?? 0);
 const reverseMortgageHomeEquity = computed(() => reverseMortgageAtEnd.value?.reverseMortgageRemainingHomeEquity ?? 0);
 const reverseMortgageDrawdown = computed(() => {
