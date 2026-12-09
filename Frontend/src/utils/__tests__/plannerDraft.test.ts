@@ -35,6 +35,7 @@ describe('planner drafts', () => {
     const retired = restorePlannerDraft({ currentAge: 70, retireAge: 65 })!;
     expect(validatePlannerDraft({ ...retired, expenses: 28000 }, retired)).toEqual({});
     expect(validatePlannerDraft({ ...retired, retireAge: 60 }, retired)).toEqual({ retireAge: 'retirement' });
+    expect(validatePlannerDraft(retired, { ...retired, retireAge: undefined })).toEqual({ retireAge: 'retirement' });
   });
 
   it('retains accepted historical ages and validates a new or rescheduled event against the horizon', () => {

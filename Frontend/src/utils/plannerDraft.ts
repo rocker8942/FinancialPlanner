@@ -55,7 +55,7 @@ export function isPlannerFieldActive(data: StoredFinancialData, field: string): 
   return true;
 }
 
-type AcceptedDraft = Pick<StoredFinancialData, 'retireAge' | 'partnerRetireAge' | 'lifeEvents'>;
+type AcceptedDraft = Pick<StoredFinancialData, 'partnerRetireAge' | 'lifeEvents'> & { retireAge?: number };
 
 export function restorePlannerDraft(value: unknown): StoredFinancialData | null {
   const defaults = formStorageService.getDefaultValues();

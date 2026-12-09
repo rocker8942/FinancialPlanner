@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecureItem } from '../encryption';
-import { claimStarterGuideVisit } from '../starterGuide';
+import { claimStarterGuideVisit, starterStepFields, starterStepProgress } from '../starterGuide';
 
 const seenKey = 'financialPlannerStarterGuideSeen';
 const savedPlan = (region: string) => setSecureItem(`financialPlannerData_${region}`, { currentAge: 46 });
@@ -50,5 +50,44 @@ describe('starter guide visit', () => {
     storage.setItem.mockImplementation(() => { throw new DOMException('Quota exceeded', 'QuotaExceededError'); });
     expect(claimStarterGuideVisit(storage)).toBe(false);
     expect(storage.entries.size).toBe(0);
+  });
+});
+
+describe('starter path progress', () => {
+  const none = new Set<string>();
+  const nothing = { ages: false, balances: false, income: false };
+
+  it('names the inputs of each step, with the Korean pension balance in place of super', () => {
+    expect(starterStepFields('ages', 'au')).toEqual(['currentAge', 'retireAge']);
+    expect(starterStepFields('balances', 'au')).toEqual(['savings', 'superannuationBalance']);
+    expect(starterStepFields('income', 'au')).toEqual(['salary', 'expenses']);
+    expect(starterStepFields('balances', 'kr')).toEqual(['savings', 'krPensionBalance']);
+  });
+
+  it('reports no progress for a form that nobody has entered', () => {
+    expect(starterStepProgress(none, none, 'au')).toEqual(nothing);
+  });
+
+  it('finishes a step only once each of its inputs was entered', () => {
+    const entered = new Set(['currentAge']);
+    expect(starterStepProgress(entered, none, 'au')).toEqual(nothing);
+    entered.add('retireAge');
+    expect(starterStepProgress(entered, none, 'au')).toEqual({ ...nothing, ages: true });
+  });
+
+  it('holds a step back while one of its inputs is incomplete or invalid', () => {
+    const entered = new Set(['currentAge', 'retireAge', 'savings', 'superannuationBalance', 'salary']);
+    expect(starterStepProgress(entered, none, 'au')).toEqual({ ...nothing, ages: true, balances: true });
+    entered.add('expenses');
+    expect(starterStepProgress(entered, none, 'au')).toEqual({ ages: true, balances: true, income: true });
+    expect(starterStepProgress(entered, new Set(['salary']), 'au')).toEqual({ ...nothing, ages: true, balances: true });
+    expect(starterStepProgress(entered, new Set(['currentAge']), 'au').ages).toBe(false);
+  });
+
+  it('does not count super towards the Korean balances step', () => {
+    const entered = new Set(['savings', 'superannuationBalance']);
+    expect(starterStepProgress(entered, none, 'kr').balances).toBe(false);
+    entered.add('krPensionBalance');
+    expect(starterStepProgress(entered, none, 'kr').balances).toBe(true);
   });
 });

@@ -2,8 +2,10 @@
   <div class="income-expenses-form">
     <FormInputWithButtons
       field-id="salary"
+      :show-value="!guided || starterEntries?.has('salary')"
       :label="$t('form.income.salary_label')"
-      :help-text="$t('planner.salary_help')"
+      :help-text="$t(guided ? 'planner.starter.pay_help' : 'planner.salary_help')"
+      :show-stepper="!guided"
       :value="salary"
       :placeholder="$t('form.income.salary_label')"
       :increment-step="1000"
@@ -20,7 +22,7 @@
     />
 
     <!-- Partner Salary - only visible for couples -->
-    <div v-show="relationshipStatus === 'couple'">
+    <div v-show="!guided && relationshipStatus === 'couple'">
       <FormInputWithButtons
         field-id="partnerSalary"
         :label="$t('form.income.partner_salary_label')"
@@ -43,6 +45,7 @@
     <div>
       <FormInputWithButtons
         field-id="expenses"
+        :show-value="!guided || starterEntries?.has('expenses')"
         :label="$t('form.income.expenses_label')"
         :value="expenses"
         :placeholder="$t('form.income.expenses_label')"
@@ -53,24 +56,26 @@
         :format-value="formatInput"
         :parse-value="formatting.parseField.bind(null, 'expenses')"
         :show-validation="false"
+        :help-text="guided ? $t('planner.starter.expenses_help') : ''"
+        :show-stepper="!guided"
         @update:value="updateField('expenses', $event)"
         @focus="handleFieldFocus"
         @blur="handleFieldBlur"
         @enter="handleFieldEnter"
         @adjust="handleFieldAdjust"
       />
-      <p v-if="showIncomeGap && expenses > 0 && expenses > currentDisposableIncome" class="validation-warning" role="status">
+      <p v-if="!guided && showIncomeGap && expenses > 0 && expenses > currentDisposableIncome" class="validation-warning" role="status">
         {{ $t('planner.income_gap', { amount: fmt(expenses - currentDisposableIncome) }) }}
         <button type="button" class="results-link" @click="emit('show-results')">{{ $t('planner.view_results') }}</button>
       </p>
-      <button type="button" class="optimizer-toggle" :aria-pressed="zeroNetWorthAtDeath" @click="toggleAutoOptimize">
+      <button v-show="!guided" type="button" class="optimizer-toggle" :aria-pressed="zeroNetWorthAtDeath" @click="toggleAutoOptimize">
         {{ $t('planner.optimizer.toggle') }}
       </button>
-      <slot />
+      <slot v-if="!guided" />
     </div>
 
     <!-- Disposable Income Summary -->
-    <div class="income-summary">
+    <div v-show="!guided" class="income-summary">
       <div class="summary-row">
         <span class="label">{{ $t('form.income.disposable_income') }}</span>
         <span class="value" :class="{ negative: currentDisposableIncome < 0 }">
@@ -102,6 +107,7 @@ interface IncomeExpensesData {
 }
 
 interface Props {
+  starterEntries?: ReadonlySet<string>;
   modelValue: IncomeExpensesData;
   relationshipStatus: 'single' | 'couple';
   currentDisposableIncome: number;
@@ -109,6 +115,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const guided = computed(() => props.starterEntries !== undefined);
 const emit = defineEmits<{
   'update:modelValue': [value: IncomeExpensesData];
   'field-change': [fieldName: string, value: any];

@@ -6,6 +6,62 @@
       </h1>
     </div>
     <div class="dashboard-main">
+      <div class="dashboard-right" :class="{ 'with-starter-step': activeStarterStep }">
+        <section v-if="showStarterGuide" class="starter-guide" aria-labelledby="starter-heading">
+          <template v-if="activeStarterStep">
+            <h2 id="starter-heading" ref="starterHeading" tabindex="-1">
+              <span class="starter-count">{{ t('planner.starter.step_count', { step: starterIndex + 1, total: starterSteps.length }) }}</span>
+              {{ t(`planner.starter.${activeStarterStep}`) }}
+            </h2>
+            <p>{{ t('planner.starter.step_help') }}</p>
+          </template>
+          <template v-else>
+            <h2 id="starter-heading">{{ t('planner.starter.title') }}</h2>
+            <p>{{ t('planner.starter.intro') }}</p>
+            <button ref="starterStart" type="button" class="starter-primary" @click="openStarterStep(starterIndex)">
+              {{ t(hasStarted ? 'planner.starter.resume' : 'planner.starter.start') }}
+            </button>
+            <button type="button" class="mobile-results" @click="showResults">{{ t('planner.view_results') }}</button>
+          </template>
+        </section>
+        <div v-else class="form-intro">
+          <button type="button" class="mobile-results" @click="showResults">{{ t('planner.view_results') }}</button>
+        </div>
+        <AssetInputFormRefactored
+          ref="plannerForm"
+          :shared-draft="sharedDraft"
+          :spendable-income="projection[0]?.spendableIncome ?? 0"
+          :starter-step="activeStarterStep"
+          :guided-setup="showStarterGuide && hasStarted"
+          @update="onProfileUpdate"
+          @status="status = $event"
+          @close-preview="closePreview"
+          @show-results="showResults"
+          @starter-progress="starterProgress = $event"
+        >
+          <template #starter-actions>
+            <div class="starter-actions" @mousedown="preserveStarterActionTarget">
+              <p v-if="starterFeedback" id="starter-feedback" role="status">{{ t(starterFeedback) }}</p>
+              <div class="starter-navigation">
+                <button v-if="starterIndex > 0" type="button" class="starter-secondary" @click="openStarterStep(starterIndex - 1)">
+                  {{ t('planner.starter.back') }}
+                </button>
+                <button
+                  type="button"
+                  class="starter-primary"
+                  :aria-describedby="starterFeedback ? 'starter-feedback' : undefined"
+                  @click="continueStarterPath"
+                >
+                  {{ t(starterIndex === starterSteps.length - 1 ? 'planner.starter.finish' : 'planner.starter.next') }}
+                </button>
+              </div>
+              <button type="button" class="starter-exit" @click="showFullPlanner">
+                {{ t(starterFeedback === 'planner.starter.other_fields_blocked' ? 'planner.starter.review' : 'planner.starter.full_planner') }}
+              </button>
+            </div>
+          </template>
+        </AssetInputFormRefactored>
+      </div>
       <div class="dashboard-center">
         <h2 ref="resultsHeading" class="results-heading" tabindex="-1">{{ t('planner.results') }}</h2>
         <p v-if="status.blocked" class="results-notice" role="status">{{ t('planner.stale') }}</p>
@@ -38,35 +94,12 @@
           v-model:showInflationAdjusted="showInflationAdjusted"
         />
       </div>
-      <div class="dashboard-right">
-        <section v-if="showStarterGuide" class="starter-guide" aria-labelledby="starter-heading">
-          <h2 id="starter-heading">{{ t('planner.starter.title') }}</h2>
-          <ul>
-            <li>{{ t('planner.starter.ages') }}</li>
-            <li>{{ t('planner.starter.balances') }}</li>
-            <li>{{ t('planner.starter.income') }}</li>
-          </ul>
-          <p>{{ t('planner.starter.optional') }}</p>
-          <button type="button" class="mobile-results" @click="showResults">{{ t('planner.view_results') }}</button>
-        </section>
-        <div v-else class="form-intro">
-          <button type="button" class="mobile-results" @click="showResults">{{ t('planner.view_results') }}</button>
-        </div>
-        <AssetInputFormRefactored
-          :shared-draft="sharedDraft"
-          :spendable-income="projection[0]?.spendableIncome ?? 0"
-          @update="onProfileUpdate"
-          @status="status = $event"
-          @close-preview="closePreview"
-          @show-results="showResults"
-        />
-      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
@@ -80,7 +113,8 @@ import type { FinancialProfile } from '../utils/financialPlan';
 import type { YearlyWealth } from '../utils/models/FinancialTypes';
 import { parseSecureUrlFragment } from '../utils/encryption';
 import { parsePlannerNumber } from '../utils/plannerDraft';
-import { claimStarterGuideVisit } from '../utils/starterGuide';
+import { claimStarterGuideVisit, starterSteps, type StarterProgress } from '../utils/starterGuide';
+import { focusIntoView } from '../utils/viewport';
 
 const projection = ref<YearlyWealth[]>([]);
 const currentProfile = ref<FinancialProfile | null>(null);
@@ -98,9 +132,9 @@ function onProfileUpdate(profile: FinancialProfile) {
   projection.value = plan.projection;
 }
 
+// One action brings the projection heading and the summary below it into view, with focus following the heading.
 function showResults() {
-  resultsHeading.value?.focus();
-  resultsHeading.value?.scrollIntoView({ block: 'start' });
+  if (resultsHeading.value) focusIntoView(resultsHeading.value);
 }
 
 const fragment = ref(window.location.hash);
@@ -141,6 +175,87 @@ watch(sharedDraft, shared => {
   firstPlannerVisit.value = claimStarterGuideVisit();
 }, { immediate: true });
 const showStarterGuide = computed(() => firstPlannerVisit.value && !sharedDraft.value);
+
+const plannerForm = ref<InstanceType<typeof AssetInputFormRefactored> | null>(null);
+const starterProgress = ref<{ steps: StarterProgress; complete: boolean }>({
+  steps: { ages: false, balances: false, income: false },
+  complete: false
+});
+const hasStarted = ref(false);
+const inStarterPath = ref(false);
+const starterIndex = ref(0);
+const starterStart = ref<HTMLButtonElement | null>(null);
+const starterHeading = ref<HTMLElement | null>(null);
+const starterFeedback = ref('');
+const activeStarterStep = computed(() =>
+  showStarterGuide.value && inStarterPath.value ? starterSteps[starterIndex.value] : null);
+
+function commitActiveInput() {
+  // Some browsers leave the field focused when a button is tapped.
+  const input = document.activeElement;
+  if (input instanceof HTMLInputElement) input.blur();
+}
+
+function preserveStarterActionTarget(event: MouseEvent) {
+  // Mouse presses and the compatibility mouse press from a tap can move focus before click.
+  // Keep focus in the field until click commits it and potentially changes the form height.
+  if (event.button === 0 &&
+      event.target instanceof Element && event.target.closest('button') &&
+      document.activeElement instanceof HTMLInputElement) {
+    event.preventDefault();
+  }
+}
+
+async function openStarterStep(index: number) {
+  commitActiveInput();
+  hasStarted.value = true;
+  inStarterPath.value = true;
+  starterIndex.value = index;
+  starterFeedback.value = '';
+  await nextTick();
+  if (starterHeading.value) focusIntoView(starterHeading.value);
+}
+
+async function showFullPlanner() {
+  commitActiveInput();
+  const reviewError = starterFeedback.value === 'planner.starter.other_fields_blocked';
+  inStarterPath.value = false;
+  starterFeedback.value = '';
+  await nextTick();
+  if (reviewError && await plannerForm.value?.focusFirstPlannerError()) return;
+  if (starterStart.value) focusIntoView(starterStart.value, 'nearest');
+}
+
+async function continueStarterPath(event: MouseEvent) {
+  const step = activeStarterStep.value;
+  if (!step) return;
+  const action = event.currentTarget as HTMLButtonElement;
+  commitActiveInput();
+  await nextTick();
+  if (!starterProgress.value.steps[step]) {
+    starterFeedback.value = 'planner.starter.check_step';
+    plannerForm.value?.focusStarterInput(step);
+    return;
+  }
+  if (starterIndex.value < starterSteps.length - 1) {
+    await openStarterStep(starterIndex.value + 1);
+    return;
+  }
+  const unfinishedIndex = starterSteps.findIndex(item => !starterProgress.value.steps[item]);
+  if (unfinishedIndex !== -1) {
+    await openStarterStep(unfinishedIndex);
+    starterFeedback.value = 'planner.starter.check_step';
+    return;
+  }
+  if (!starterProgress.value.complete) {
+    starterFeedback.value = 'planner.starter.other_fields_blocked';
+    action.focus({ preventScroll: true });
+    return;
+  }
+  firstPlannerVisit.value = false;
+  await nextTick();
+  showResults();
+}
 
 function dismissRestoredGuide(event: PageTransitionEvent) {
   if (event.persisted) firstPlannerVisit.value = false;
@@ -202,22 +317,101 @@ async function closePreview() {
   font-weight: 650;
 }
 
-.starter-guide ul {
-  padding-inline-start: 1.125rem;
-  margin: 0.5rem 0;
-  list-style: disc;
-}
-
-.starter-guide li + li {
-  margin-top: 0.25rem;
-}
-
 .starter-guide p {
   margin: 0.5rem 0 0;
   color: var(--text-secondary);
 }
 
-/* Replaces the guide once it is hidden: only the mobile results button remains, which desktop hides. */
+.starter-guide h2 {
+  scroll-margin-top: 1rem;
+}
+
+.starter-count {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.starter-primary,
+.starter-secondary,
+.starter-exit {
+  min-height: 44px;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.starter-primary {
+  flex: 1;
+  background: #0f766e;
+  color: #fff;
+}
+
+.starter-guide .starter-primary {
+  display: block;
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
+.starter-primary:hover {
+  background: #115e59;
+}
+
+.starter-secondary {
+  border-color: var(--border-input);
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.starter-secondary:hover,
+.starter-exit:hover {
+  background: var(--hover-bg);
+}
+
+.starter-exit {
+  align-self: center;
+  background: transparent;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.starter-guide button:focus-visible,
+.starter-actions button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.starter-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.starter-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.starter-actions p {
+  margin: 0 0 0.25rem;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+.dashboard-right.with-starter-step {
+  gap: 0.5rem;
+}
+
+.with-starter-step :deep(.input-with-buttons input) {
+  min-height: 44px;
+}
+
 .form-intro {
   display: none;
   width: 100%;
@@ -250,6 +444,7 @@ async function closePreview() {
   overflow: auto;
 }
 .dashboard-center {
+  order: -1;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -273,6 +468,7 @@ async function closePreview() {
 
   .mobile-results {
     display: inline-block;
+    min-height: 44px;
     margin-top: 0.75rem;
   }
 
