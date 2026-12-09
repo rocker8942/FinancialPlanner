@@ -1,6 +1,7 @@
 <template>
   <div class="assets-form">
     <FormInputWithButtons
+      v-show="!guided"
       field-id="propertyAssets"
       :label="$t('form.assets.property_label')"
       :value="propertyAssets"
@@ -21,10 +22,12 @@
 
     <FormInputWithButtons
       field-id="savings"
+      :show-value="!guided || starterEntries?.has('savings')"
       :label="$t('form.assets.savings_label')"
       :value="savings"
       :placeholder="$t('form.assets.savings_label')"
-      :help-text="$t('form.assets.savings_help')"
+      :help-text="$t(guided ? 'planner.starter.savings_help' : 'form.assets.savings_help')"
+      :show-stepper="!guided"
       :increment-step="1000"
       :is-valid="validation.isFieldValid('savings', savings)"
       :is-touched="validation.isFieldTouched('savings')"
@@ -39,6 +42,7 @@
     />
 
     <FormInputWithButtons
+      v-show="!guided"
       field-id="mortgageBalance"
       :label="$t('form.assets.mortgage_label')"
       :value="mortgageBalance"
@@ -58,6 +62,7 @@
     />
 
     <FormInputWithButtons
+      v-show="!guided"
       field-id="primaryHomeValue"
       :label="$t('form.assets.primary_home_label')"
       :value="primaryHomeValue"
@@ -76,7 +81,7 @@
       @adjust="handleFieldAdjust"
     />
 
-    <details v-if="locale === 'au'" class="reverse-mortgage-section">
+    <details v-if="locale === 'au'" v-show="!guided" class="reverse-mortgage-section">
       <summary>{{ $t('form.assets.reverse_mortgage.title') }}</summary>
       <div class="reverse-mortgage-content">
         <label class="checkbox-row">
@@ -314,9 +319,11 @@
     <FormInputWithButtons
       v-if="locale === 'kr'"
       field-id="krPensionBalance"
+      :show-value="!guided || starterEntries?.has('krPensionBalance')"
       :label="$t('form.assets.kr_pension_label')"
       :value="krPensionBalance"
-      :help-text="$t('form.assets.kr_pension_help')"
+      :help-text="$t(guided ? 'planner.starter.pension_help' : 'form.assets.kr_pension_help')"
+      :show-stepper="!guided"
       :increment-step="1000000"
       :is-valid="true"
       :is-touched="false"
@@ -333,10 +340,12 @@
     <FormInputWithButtons
       v-if="locale !== 'kr'"
       field-id="superannuationBalance"
+      :show-value="!guided || starterEntries?.has('superannuationBalance')"
       :label="$t('form.assets.super_label')"
       :value="superannuationBalance"
       :placeholder="$t('form.assets.super_label')"
-      :help-text="$t('form.assets.super_help')"
+      :help-text="$t(guided ? 'planner.starter.pension_help' : 'form.assets.super_help')"
+      :show-stepper="!guided"
       :increment-step="1000"
       :is-valid="validation.isFieldValid('superannuationBalance', superannuationBalance)"
       :is-touched="validation.isFieldTouched('superannuationBalance')"
@@ -352,6 +361,7 @@
 
     <FormInputWithButtons
       v-if="relationshipStatus === 'couple' && locale !== 'kr'"
+      v-show="!guided"
       field-id="partnerSuperBalance"
       :label="$t('form.assets.partner_super_label')"
       :value="partnerSuperBalance"
@@ -371,7 +381,7 @@
     />
 
     <!-- Net Wealth Summary -->
-    <div class="wealth-summary">
+    <div v-show="!guided" class="wealth-summary">
       <div class="summary-row">
         <span class="label">{{ $t('form.assets.net_property') }}</span>
         <span class="value" :class="{ negative: netPropertyWealth < 0 }">
@@ -418,6 +428,7 @@ interface AssetsData {
 }
 
 interface Props {
+  starterEntries?: ReadonlySet<string>;
   modelValue: AssetsData;
   relationshipStatus?: 'single' | 'couple';
   currentAge?: number;
@@ -425,6 +436,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const guided = computed(() => props.starterEntries !== undefined);
 const emit = defineEmits<{
   'update:modelValue': [value: AssetsData];
   'field-change': [fieldName: string, value: any];

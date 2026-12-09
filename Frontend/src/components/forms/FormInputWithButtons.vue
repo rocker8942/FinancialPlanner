@@ -31,7 +31,7 @@
         inputmode="decimal"
         :aria-invalid="!!fieldError"
         :aria-describedby="descriptionIds"
-        :placeholder="placeholder"
+        :placeholder="showValue ? placeholder : undefined"
         :required="required"
       />
       <button 
@@ -74,6 +74,7 @@ interface Props {
   isTouched?: boolean;
   showValidation?: boolean;
   showStepper?: boolean;
+  showValue?: boolean;
   formatValue?: (value: number) => string;
   parseValue?: (value: string) => number;
 }
@@ -85,6 +86,7 @@ const props = withDefaults(defineProps<Props>(), {
   isTouched: false,
   showValidation: true,
   showStepper: true,
+  showValue: true,
   formatValue: (value: number) => value.toString(),
   parseValue: (value: string) => parsePlannerNumber(value)
 });
@@ -112,14 +114,14 @@ const fieldError = computed(() => {
   if (error) return t(`planner.validation.${error}`);
   return !draft && !props.isValid && props.isTouched ? props.errorMessage : '';
 });
-const validField = computed(() => !fieldError.value && (draft ? Number.isFinite(props.value) : props.isValid));
+const validField = computed(() => props.showValue && !fieldError.value && (draft ? Number.isFinite(props.value) : props.isValid));
 const descriptionIds = computed(() => [
   props.helpText ? `${props.fieldId}-help` : '',
   fieldError.value ? `${props.fieldId}-error` : ''
 ].filter(Boolean).join(' ') || undefined);
 
 const formattedValue = computed(() =>
-  isFocused.value || retainText.value ? localText.value : props.formatValue(props.value)
+  isFocused.value || retainText.value ? localText.value : props.showValue ? props.formatValue(props.value) : ''
 );
 
 watch(() => props.value, (value) => {

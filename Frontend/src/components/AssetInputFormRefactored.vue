@@ -1,5 +1,5 @@
 <template>
-  <form class="asset-form" novalidate @submit.prevent>
+  <form ref="formElement" class="asset-form" novalidate @submit.prevent>
     <div v-if="source === 'shared'" class="plan-notice">
       <p>{{ $t('planner.shared_preview') }}</p>
       <button type="button" :disabled="draftBlocked" @click="replaceSavedPlan">{{ $t('planner.replace_saved') }}</button>
@@ -14,43 +14,58 @@
 
     <!-- Personal Profile Section -->
     <FormSection 
+      v-show="!starterStep || starterStep === 'ages'"
       :title="$t('form.sections.personal')" 
-      :is-open="sectionOpen.profile"
+      :is-open="starterStep ? starterStep === 'ages' : sectionOpen.profile"
+      :guided="!!starterStep"
       section-key="profile"
       @toggle="toggleSection"
     >
-      <PersonalProfileForm :key="draftVersion" v-model="personalProfile" />
+      <PersonalProfileForm
+        :key="draftVersion"
+        v-model="personalProfile"
+        :starter-entries="starterStep ? entered : undefined"
+        @field-change="noteEntered"
+      />
     </FormSection>
 
     <!-- Assets Section -->
     <FormSection 
+      v-show="!starterStep || starterStep === 'balances'"
       :title="$t('form.sections.assets')" 
-      :is-open="sectionOpen.assets"
+      :is-open="starterStep ? starterStep === 'balances' : sectionOpen.assets"
+      :guided="!!starterStep"
       section-key="assets"
       @toggle="toggleSection"
     >
       <AssetsForm
         :key="draftVersion"
         v-model="assets"
+        :starter-entries="starterStep ? entered : undefined"
         :relationship-status="personalProfile.relationshipStatus"
         :current-age="personalProfile.currentAge"
         :death-age="advancedOptions.deathAge"
+        @field-change="noteEntered"
       />
     </FormSection>
 
     <!-- Income and Expenses Section -->
     <FormSection 
+      v-show="!starterStep || starterStep === 'income'"
       :title="$t('form.sections.income')" 
-      :is-open="sectionOpen.income"
+      :is-open="starterStep ? starterStep === 'income' : sectionOpen.income"
+      :guided="!!starterStep"
       section-key="income"
       @toggle="toggleSection"
     >
       <IncomeExpensesForm
         :key="draftVersion"
         v-model="incomeExpenses"
+        :starter-entries="starterStep ? entered : undefined"
         :relationship-status="personalProfile.relationshipStatus"
         :current-disposable-income="currentDisposableIncome"
         :show-income-gap="!draftBlocked"
+        @field-change="noteEntered"
         @show-results="emit('show-results')"
       >
         <div v-if="optimizer" class="auto-optimize-info" aria-live="polite">
@@ -67,8 +82,11 @@
       </IncomeExpensesForm>
     </FormSection>
 
+    <slot v-if="starterStep" name="starter-actions" />
+
     <!-- House Purchase Plan Section -->
     <FormSection
+      v-show="!starterStep"
       :title="$t('form.sections.house')"
       :is-open="sectionOpen.housePurchase"
       section-key="housePurchase"
@@ -84,6 +102,7 @@
 
     <!-- Life Events Section -->
     <FormSection
+      v-show="!starterStep"
       :title="$t('form.sections.life_events')"
       :is-open="sectionOpen.lifeEvents"
       section-key="lifeEvents"
@@ -99,6 +118,7 @@
 
     <!-- Advanced Options Section -->
     <FormSection
+      v-show="!starterStep"
       :title="$t('form.sections.advanced')"
       :is-open="sectionOpen.advanced"
       section-key="advanced"
@@ -122,7 +142,7 @@
     </div>
 
     <!-- Share Button -->
-    <div class="form-actions">
+    <div v-show="!starterStep" class="form-actions">
       <button 
         type="button" 
         :class="['share-btn', { success: shareSuccess }]" 
@@ -138,7 +158,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, provide } from 'vue';
+import { ref, shallowRef, computed, watch, provide, nextTick } from 'vue';
 import FormSection from './forms/FormSection.vue';
 import PersonalProfileForm from './forms/PersonalProfileForm.vue';
 import AssetsForm from './forms/AssetsForm.vue';
@@ -154,11 +174,15 @@ import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent } from '../utils/models/FinancialTypes';
 import { getDefaultHousePurchasePlan, isPlannerFieldActive, plannerDraftKey, preparePlannerDraft, restorePlannerDraft } from '../utils/plannerDraft';
+import { starterStepFields, starterStepProgress, type StarterProgress, type StarterStep } from '../utils/starterGuide';
+import { focusIntoView } from '../utils/viewport';
 
 // Props interface for URL parameters
 interface Props {
   sharedDraft: { data: unknown } | null;
   spendableIncome: number;
+  starterStep?: StarterStep | null;
+  guidedSetup?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -167,6 +191,7 @@ const emit = defineEmits<{
   'status': [status: { source: 'defaults' | 'saved' | 'shared' | 'edited'; blocked: boolean }];
   'close-preview': [];
   'show-results': [];
+  'starter-progress': [progress: { steps: StarterProgress; complete: boolean }];
 }>();
 const localeStore = useLocaleStore();
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
@@ -175,12 +200,18 @@ const fmt = (value: number) => formatCurrency(value, localeStore.locale);
 const defaults = formStorageService.getDefaultValues();
 const acceptedPlan = shallowRef(defaults);
 const source = ref<'defaults' | 'saved' | 'shared' | 'edited'>('defaults');
+const startedFromDefaults = ref(true);
 const loadNotice = ref('');
 const savedPlanNeedsReplacement = ref(false);
 const saveFailed = ref(false);
 const draftVersion = ref(0);
 const advancedVersion = ref(0);
 const pending = ref(new Set<string>());
+const formElement = ref<HTMLFormElement | null>(null);
+
+// Starter path: inputs the visitor entered during this visit. Loaded defaults and restored plans never count.
+const entered = ref(new Set<string>());
+const noteEntered = (field: string) => { entered.value.add(field); };
 
 // Section visibility state
 const sectionOpen = ref({
@@ -299,7 +330,14 @@ const collectAllFormData = (): StoredFinancialData => {
 };
 
 const draftData = computed(collectAllFormData);
-const preparedDraft = computed(() => preparePlannerDraft(draftData.value, acceptedPlan.value, acceptedPlan.value));
+const preparedDraft = computed(() => {
+  const accepted = acceptedPlan.value;
+  // A freshly entered pair is not retirement history, even when it matches a default
+  // or the last accepted estimate while this visitor is still working through setup.
+  const newGuidedAges = props.guidedSetup && startedFromDefaults.value &&
+    entered.value.has('currentAge') && entered.value.has('retireAge');
+  return preparePlannerDraft(draftData.value, accepted, newGuidedAges ? { ...accepted, retireAge: undefined } : accepted);
+});
 const isActive = (field: string) => isPlannerFieldActive(draftData.value, field);
 const errors = computed(() => preparedDraft.value.errors);
 const draftBlocked = computed(() => [...pending.value].some(isActive) || Object.keys(errors.value).length > 0);
@@ -308,6 +346,35 @@ provide(plannerDraftKey, {
   isActive,
   setPending: (field, active) => active ? pending.value.add(field) : pending.value.delete(field)
 });
+
+const starterProgress = computed(() => {
+  const invalid = new Set([...pending.value, ...Object.keys(errors.value)]);
+  const steps = starterStepProgress(entered.value, invalid, localeStore.locale);
+  return { steps, complete: Object.values(steps).every(Boolean) && !draftBlocked.value && source.value === 'edited' };
+});
+// Publish only when the outcome changes; typing that leaves the outcome alone emits nothing.
+watch(() => JSON.stringify(starterProgress.value), () => emit('starter-progress', starterProgress.value), { immediate: true });
+
+function focusStarterInput(step: StarterStep) {
+  const fields = starterStepFields(step, localeStore.locale);
+  const field = fields.find(id => errors.value[id]) ?? fields.find(id => !entered.value.has(id));
+  const input = field && formElement.value?.querySelector<HTMLElement>(`#${field}`);
+  if (input) focusIntoView(input, 'nearest');
+}
+
+async function focusFirstPlannerError() {
+  const input = formElement.value?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  const section = input?.closest<HTMLElement>('[data-section]')?.dataset.section;
+  if (!input || !section) return false;
+  toggleSection(section);
+  const details = input.closest('details');
+  if (details) details.open = true;
+  await nextTick();
+  focusIntoView(input, 'center');
+  return true;
+}
+
+defineExpose({ focusStarterInput, focusFirstPlannerError });
 
 function toFinancialProfile(data: StoredFinancialData): FinancialProfile {
   const isKr = localeStore.locale === 'kr';
@@ -425,6 +492,7 @@ watch([() => props.sharedDraft, () => localeStore.locale], ([shared]) => {
   const preview = shared && restorePlannerDraft(shared.data);
   const saved = formStorageService.readSavedDraft(localeStore.locale);
   const restored = restorePlannerDraft(saved.data);
+  startedFromDefaults.value = !preview && !restored;
   source.value = preview ? 'shared' : restored ? 'saved' : 'defaults';
   loadNotice.value = shared && !preview ? 'planner.invalid_shared' : '';
   savedPlanNeedsReplacement.value = saved.exists && !restored;
@@ -432,6 +500,8 @@ watch([() => props.sharedDraft, () => localeStore.locale], ([shared]) => {
   shareFailed.value = false;
   shareSuccess.value = false;
   pending.value.clear();
+  // The repopulated inputs came from defaults, storage or a share, not from the visitor.
+  entered.value = new Set();
   draftVersion.value++;
   populateFormsFromData(preview || restored || defaults);
   lastPublished = draftData.value;

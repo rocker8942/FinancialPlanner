@@ -1,6 +1,6 @@
 <template>
-  <div class="form-section" :class="{ 'section-active': isOpen }">
-    <button type="button" class="form-section-header" :aria-expanded="isOpen" @click="toggleSection">
+  <div class="form-section" :class="{ 'section-active': isOpen }" :data-section="sectionKey">
+    <button v-if="!guided" type="button" class="form-section-header" :aria-expanded="isOpen" @click="toggleSection">
       <span class="section-title">{{ title }}</span>
       <svg class="chevron-icon" :class="{ open: isOpen }" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
         <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" />
@@ -17,6 +17,7 @@ interface Props {
   title: string;
   isOpen: boolean;
   sectionKey: string;
+  guided?: boolean;
 }
 
 const props = defineProps<Props>();

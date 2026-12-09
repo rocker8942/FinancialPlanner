@@ -1,6 +1,6 @@
 <template>
   <div class="personal-profile-form">
-    <div class="form-group">
+    <div v-show="!guided" class="form-group">
       <label>{{ $t('form.personal.relationship_label') }}</label>
       <div class="radio-group">
         <label class="radio-label">
@@ -24,7 +24,7 @@
       </div>
     </div>
 
-    <div class="form-group">
+    <div v-show="!guided" class="form-group">
       <label class="checkbox-label">
         <input 
           type="checkbox" 
@@ -38,10 +38,12 @@
 
     <FormInputWithButtons
       field-id="currentAge"
+      :show-value="!guided || starterEntries?.has('currentAge')"
       :label="$t('form.personal.current_age')"
       :value="currentAge"
       :placeholder="$t('form.personal.current_age')"
-      help-text=""
+      :help-text="guided ? $t('planner.starter.current_age_help') : ''"
+      :show-stepper="!guided"
       :increment-step="1"
       :is-valid="validation.isFieldValid('currentAge', currentAge)"
       :is-touched="validation.isFieldTouched('currentAge')"
@@ -57,10 +59,12 @@
 
     <FormInputWithButtons
       field-id="retireAge"
+      :show-value="!guided || starterEntries?.has('retireAge')"
       :label="$t('form.personal.retirement_age')"
       :value="retireAge"
       :placeholder="$t('form.personal.retirement_age')"
       :help-text="$t('form.personal.retirement_age_help')"
+      :show-stepper="!guided"
       :increment-step="1"
       :is-valid="validation.isFieldValid('retireAge', retireAge, { currentAge })"
       :is-touched="validation.isFieldTouched('retireAge')"
@@ -75,7 +79,7 @@
     />
 
     <!-- Partner Section - only visible for couples -->
-    <div v-show="relationshipStatus === 'couple'" class="partner-section">
+    <div v-show="!guided && relationshipStatus === 'couple'" class="partner-section">
       <FormInputWithButtons
         field-id="partnerAge"
         :label="$t('form.personal.partner_age')"
@@ -132,9 +136,11 @@ interface PersonalProfileData {
 
 interface Props {
   modelValue: PersonalProfileData;
+  starterEntries?: ReadonlySet<string>;
 }
 
 const props = defineProps<Props>();
+const guided = computed(() => props.starterEntries !== undefined);
 const emit = defineEmits<{
   'update:modelValue': [value: PersonalProfileData];
   'field-change': [fieldName: string, value: any];
