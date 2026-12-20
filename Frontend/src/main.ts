@@ -6,6 +6,7 @@ import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import enAU from './locales/en-AU.json'
 import koKR from './locales/ko-KR.json'
+import { reportRouteChange } from './services/analytics'
 
 const i18n = createI18n({
   legacy: false,
@@ -19,6 +20,8 @@ const i18n = createI18n({
 
 const app = createApp(App)
 app.use(createPinia())
+// GA4 keeps reporting the current page path; a query string or a fragment is never passed on.
+router.afterEach((to) => reportRouteChange(to.path))
 app.use(router)
 app.use(i18n)
 app.mount('#app')

@@ -6,11 +6,28 @@
     <meta name="robots" content="index, follow" />
 
     <!-- Old share links carried financial data in the query string and the fragment. The planner never
-         reads the address bar, so drop both before any other script on this page can see them. -->
+         reads the address bar, so drop both now, and from every URL the app pushes later, before any
+         other script on this page can see them. GA4 reads the address bar as it is for the page view it
+         sends on a route change and reports the previous URL as the referrer, so this keeps both clean. -->
     <script>
-      if (location.search || location.hash) {
-        history.replaceState(history.state, '', location.pathname);
-      }
+      (function (history) {
+        var pathOnly = function (url) {
+          try {
+            return new URL(url, location.href).pathname;
+          } catch (e) {
+            return location.pathname;
+          }
+        };
+        if (location.search || location.hash) {
+          history.replaceState(history.state, '', pathOnly(location.href));
+        }
+        ['pushState', 'replaceState'].forEach(function (name) {
+          var original = history[name];
+          history[name] = function (state, title, url) {
+            return original.call(this, state, title, url ? pathOnly(url) : url);
+          };
+        });
+      })(window.history);
     </script>
     
     <!-- Primary Meta Tags -->
@@ -66,9 +83,25 @@
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
-      gtag('config', 'G-H2WDYPSS3L', {
+      // Privacy: GA4 gets the origin and the path of the page only. The query string and the fragment
+      // are never sent, and the referrer is reduced to its origin.
+      var measured = {
         page_title: 'Australian Retirement Planner',
-        page_location: window.location.href,
+        page_location: window.location.origin + window.location.pathname
+      };
+      var referrerOrigin = '';
+      try {
+        referrerOrigin = new URL(document.referrer).origin;
+      } catch (e) {}
+      if (document.referrer === '') {
+        // No referrer: nothing to send.
+      } else if (referrerOrigin.indexOf('http') === 0) {
+        measured.page_referrer = referrerOrigin;
+      } else {
+        measured.ignore_referrer = true;
+      }
+      gtag('set', measured);
+      gtag('config', 'G-H2WDYPSS3L', {
         custom_map: {'custom_parameter_1': 'australia_retirement_tool'}
       });
     </script>
