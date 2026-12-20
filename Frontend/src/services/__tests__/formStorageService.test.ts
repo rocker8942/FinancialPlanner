@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { formStorageService, type StoredFinancialData } from '../formStorageService'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formStorageService, storageSaveFailed, type StoredFinancialData } from '../formStorageService'
 
 const reverseMortgagePlan = {
   enabled: true,
@@ -125,5 +125,93 @@ describe('FormStorageService reverse mortgage persistence', () => {
     expect(Object.values(profile.reverseMortgagePlan ?? {}).every(value =>
       typeof value !== 'number' || Number.isFinite(value)
     )).toBe(true)
+  })
+})
+
+describe('FormStorageService when a save fails', () => {
+  const plan = { ...formStorageService.getDefaultValues(), savings: 4321 }
+  const storageKey = 'financialPlannerData_au'
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    formStorageService.clearStorage('au')
+    localStorage.clear()
+    storageSaveFailed.value = false
+  })
+
+  it('stores nothing as plaintext when encryption fails and keeps the plan in memory', () => {
+    // The encryption key comes from localStorage, so denied access fails the encryption
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Access is denied', 'SecurityError')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+
+    const saved = formStorageService.saveToStorage(plan, 'au')
+
+    expect(saved).toBe(false)
+    expect(setItem).not.toHaveBeenCalled()
+    expect(storageSaveFailed.value).toBe(true)
+  })
+
+  it('keeps the plan in memory when the browser rejects the write', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+
+    const saved = formStorageService.saveToStorage(plan, 'au')
+
+    expect(saved).toBe(false)
+    expect(storageSaveFailed.value).toBe(true)
+  })
+
+  it('loads the newest plan from memory for the rest of the session', () => {
+    formStorageService.saveToStorage({ ...plan, savings: 1 }, 'au')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+    formStorageService.saveToStorage(plan, 'au')
+    setItem.mockRestore()
+
+    const loaded = formStorageService.loadFromStorage('au')
+
+    expect(loaded?.savings).toBe(4321)
+    expect(storageSaveFailed.value).toBe(true)
+  })
+
+  it('stores the plan encrypted at the next successful save', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+    formStorageService.saveToStorage(plan, 'au')
+    setItem.mockRestore()
+
+    const saved = formStorageService.saveToStorage(plan, 'au')
+
+    expect(saved).toBe(true)
+    expect(storageSaveFailed.value).toBe(false)
+    expect(localStorage.getItem(storageKey)?.startsWith('encrypted:')).toBe(true)
+    expect(formStorageService.loadFromStorage('au')?.savings).toBe(4321)
+  })
+
+  it('loads a plan that an earlier version stored as plaintext, then saves it encrypted', () => {
+    localStorage.setItem(storageKey, JSON.stringify(plan))
+
+    const loaded = formStorageService.loadFromStorage('au')
+
+    expect(loaded?.savings).toBe(4321)
+    expect(localStorage.getItem(storageKey)?.startsWith('encrypted:')).toBe(true)
+    expect(storageSaveFailed.value).toBe(false)
+  })
+
+  it('still loads a plaintext plan when it cannot be saved encrypted yet', () => {
+    localStorage.setItem(storageKey, JSON.stringify(plan))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+
+    const loaded = formStorageService.loadFromStorage('au')
+
+    expect(loaded?.savings).toBe(4321)
+    expect(storageSaveFailed.value).toBe(true)
   })
 })

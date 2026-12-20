@@ -15,31 +15,33 @@ function generateSessionKey(): string {
   return CryptoJS.SHA256(userAgent + deviceId).toString();
 }
 
+// Prefix that marks a stored value as encrypted. A value without it was written
+// by an earlier version of the app as plaintext JSON.
+const ENCRYPTED_PREFIX = 'encrypted:';
+
 /**
  * Encrypts sensitive data before storing in localStorage
  * @param data The data object to encrypt
- * @returns Encrypted string
+ * @returns Encrypted string, or null when the data cannot be encrypted. It is never returned as plaintext.
  */
-export function encryptSensitiveData<T>(data: T): string {
+export function encryptSensitiveData<T>(data: T): string | null {
   // First, try to stringify the data to check for circular references
   let jsonString: string;
   try {
     jsonString = JSON.stringify(data);
   } catch (jsonError) {
-    console.warn('Failed to encrypt data, storing unencrypted:', jsonError);
-    return '{}'; // Return empty object JSON if stringify fails
+    console.warn('Failed to encrypt data, it will not be stored:', jsonError);
+    return null;
   }
 
   try {
     const key = generateSessionKey();
     const encrypted = CryptoJS.AES.encrypt(jsonString, key).toString();
     
-    // Add a prefix to identify encrypted data
-    return 'encrypted:' + encrypted;
+    return ENCRYPTED_PREFIX + encrypted;
   } catch (error) {
-    console.warn('Failed to encrypt data, storing unencrypted:', error);
-    // If encryption fails but stringify worked, return the JSON string
-    return jsonString;
+    console.warn('Failed to encrypt data, it will not be stored:', error);
+    return null;
   }
 }
 
@@ -74,13 +76,29 @@ export function decryptSensitiveData<T>(encryptedData: string): T | null {
 }
 
 /**
- * Securely stores sensitive data in localStorage with encryption
+ * Securely stores sensitive data in localStorage, in encrypted form only
  * @param key The localStorage key
  * @param data The data to store
+ * @returns True when the data was stored. False when it could not be encrypted: nothing is written, so the plan is never stored as plaintext.
  */
-export function setSecureItem<T>(key: string, data: T): void {
+export function setSecureItem<T>(key: string, data: T): boolean {
   const encrypted = encryptSensitiveData(data);
+  if (encrypted === null) {
+    return false;
+  }
+
   localStorage.setItem(key, encrypted);
+  return true;
+}
+
+/**
+ * Checks whether a stored value is still in the plaintext format of an earlier version
+ * @param key The localStorage key
+ * @returns True when the value exists and is not encrypted
+ */
+export function isPlaintextItem(key: string): boolean {
+  const stored = localStorage.getItem(key);
+  return stored !== null && !stored.startsWith(ENCRYPTED_PREFIX);
 }
 
 /**

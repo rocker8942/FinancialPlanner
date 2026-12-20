@@ -58,6 +58,7 @@
   },
   "form": {
     "privacy_notice": "Your data is encrypted and stored locally on your device for privacy and security.",
+    "storage_save_failed_notice": "Your data could not be encrypted, so it is not stored on your device. It stays in this page only and will be lost when you close or reload it.",
     "sections": {
       "personal": "Personal Profile",
       "assets": "Assets",

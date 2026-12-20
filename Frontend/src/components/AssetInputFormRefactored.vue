@@ -1,12 +1,16 @@
 <template>
   <form class="asset-form">
-    <!-- Privacy Notice -->
-    <div class="privacy-notice">
+    <!-- Privacy Notice. When the plan cannot be saved, the notice says so instead. -->
+    <div
+      class="privacy-notice"
+      :class="{ 'privacy-notice--unsaved': storageSaveFailed }"
+      :role="storageSaveFailed ? 'alert' : undefined"
+    >
       <svg class="privacy-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-9a2 2 0 00-2-2H6a2 2 0 00-2 2v9a2 2 0 002 2z"></path>
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 11V7a2 2 0 114 0v4"></path>
       </svg>
-      <span>{{ $t('form.privacy_notice') }}</span>
+      <span>{{ storageSaveFailed ? $t('form.storage_save_failed_notice') : $t('form.privacy_notice') }}</span>
     </div>
 
     <!-- Personal Profile Section -->
@@ -117,7 +121,7 @@ import IncomeExpensesForm from './forms/IncomeExpensesForm.vue';
 import AdvancedOptionsForm from './forms/AdvancedOptionsForm.vue';
 import LifeEventsForm from './forms/LifeEventsForm.vue';
 import HousePurchaseForm from './forms/HousePurchaseForm.vue';
-import { formStorageService, type StoredFinancialData } from '../services/formStorageService';
+import { formStorageService, storageSaveFailed, type StoredFinancialData } from '../services/formStorageService';
 import { calculateDisposableIncome, calculateExpenseToZeroNetWorth } from '../utils/financialPlan';
 import { auCountryConfig, krCountryConfig } from '../utils/calculations/financialPlanOrchestrator';
 import { formatCurrency } from '../utils/formatters';
@@ -476,6 +480,16 @@ onMounted(() => {
   height: 1rem;
   color: #14b8a6;
   flex-shrink: 0;
+}
+
+/* The plan is kept in memory only: warn instead of promising that it is stored */
+.privacy-notice--unsaved {
+  border-color: #f59e0b;
+  color: var(--text-label);
+}
+
+.privacy-notice--unsaved .privacy-icon {
+  color: #f59e0b;
 }
 
 .auto-optimize-info {

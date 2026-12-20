@@ -4,6 +4,7 @@ import {
   decryptSensitiveData, 
   setSecureItem, 
   getSecureItem,
+  isPlaintextItem,
   removeSecureItem,
   clearAllSecureData
 } from '../encryption';
@@ -56,7 +57,7 @@ describe('Encryption Utilities', () => {
     it('should encrypt and decrypt simple data', () => {
       const testData = { salary: 100000, savings: 50000 };
       
-      const encrypted = encryptSensitiveData(testData);
+      const encrypted = encryptSensitiveData(testData)!;
       expect(encrypted).toContain('encrypted:');
       expect(encrypted).not.toContain('100000'); // Should not contain plaintext data
       
@@ -78,7 +79,7 @@ describe('Encryption Utilities', () => {
         isHomeowner: true
       };
 
-      const encrypted = encryptSensitiveData(complexData);
+      const encrypted = encryptSensitiveData(complexData)!;
       const decrypted = decryptSensitiveData(encrypted);
       
       expect(decrypted).toEqual(complexData);
@@ -137,14 +138,45 @@ describe('Encryption Utilities', () => {
   });
 
   describe('Error Handling', () => {
-    it('should handle encryption failures gracefully', () => {
+    it('should return null when the data cannot be stringified', () => {
       // Mock CryptoJS to fail
       const circularObj: any = {};
       circularObj.self = circularObj; // Create circular reference
       
       const result = encryptSensitiveData(circularObj);
-      // Should fall back to empty object JSON when both JSON.stringify and encryption fail
-      expect(result).toBe('{}');
+      expect(result).toBeNull();
+    });
+
+    it('should store nothing and report failure when encryption fails', () => {
+      // The key comes from localStorage, so denied storage access fails the encryption
+      localStorageMock.getItem.mockImplementation(() => { throw new Error('Access is denied'); });
+
+      const stored = setSecureItem('test-key', { salary: 75000 });
+
+      expect(stored).toBe(false);
+      expect(localStorageMock.setItem).not.toHaveBeenCalled();
+      expect(Object.keys(localStorageStore)).toHaveLength(0);
+    });
+
+    it('should keep the saved value when new data cannot be encrypted', () => {
+      setSecureItem('test-key', { salary: 75000 });
+      const savedValue = localStorageStore['test-key'];
+      localStorageMock.getItem.mockImplementation(() => { throw new Error('Access is denied'); });
+
+      const stored = setSecureItem('test-key', { salary: 90000 });
+
+      expect(stored).toBe(false);
+      expect(localStorageStore['test-key']).toBe(savedValue);
+    });
+
+    it('should report a value of an earlier version as plaintext', () => {
+      expect(isPlaintextItem('test-key')).toBe(false);
+
+      setSecureItem('test-key', { salary: 75000 });
+      expect(isPlaintextItem('test-key')).toBe(false);
+
+      localStorageStore['test-key'] = JSON.stringify({ salary: 75000 });
+      expect(isPlaintextItem('test-key')).toBe(true);
     });
 
     it('should handle decryption failures gracefully', () => {
@@ -162,8 +194,8 @@ describe('Encryption Utilities', () => {
       // Mock consistent session ID
       sessionStorageMock.getItem.mockReturnValue('consistent-session-id');
       
-      const encrypted1 = encryptSensitiveData(testData1);
-      const encrypted2 = encryptSensitiveData(testData2);
+      const encrypted1 = encryptSensitiveData(testData1)!;
+      const encrypted2 = encryptSensitiveData(testData2)!;
       
       // Both should decrypt successfully with the same key
       const decrypted1 = decryptSensitiveData(encrypted1);

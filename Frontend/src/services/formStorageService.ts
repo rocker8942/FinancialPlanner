@@ -1,10 +1,19 @@
-import { setSecureItem, getSecureItem } from '../utils/encryption';
+import { ref } from 'vue';
+import { setSecureItem, getSecureItem, isPlaintextItem } from '../utils/encryption';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
 // Storage keys
 const getStorageKey = (locale: string) => `financialPlannerData_${locale}`;
 const AUTO_SAVE_DEBOUNCE_MS = 500;
+
+// True while a plan could not be saved in encrypted form and is kept in memory for this session only
+export const storageSaveFailed = ref(false);
+
+const withNormalizedReverseMortgagePlan = (data: StoredFinancialData): StoredFinancialData => ({
+  ...data,
+  reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan)
+});
 
 const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
   enabled: false,
@@ -93,25 +102,50 @@ export interface StoredFinancialData {
 
 export class FormStorageService {
   private autoSaveTimeout: number | null = null;
+  // Plans that could not be saved in encrypted form, kept in memory for this session only, by locale
+  private sessionOnlyData = new Map<string, StoredFinancialData>();
   
   /**
    * Save form data to encrypted local storage
+   * @returns False when the data could not be stored: it is then kept in memory for this session only, and never written as plaintext
    */
-  saveToStorage(data: StoredFinancialData, locale = 'au'): void {
+  saveToStorage(data: StoredFinancialData, locale = 'au'): boolean {
     try {
-      setSecureItem(getStorageKey(locale), data);
+      if (setSecureItem(getStorageKey(locale), data)) {
+        this.sessionOnlyData.delete(locale);
+        storageSaveFailed.value = false;
+        return true;
+      }
     } catch (error) {
       console.error('Failed to save to localStorage:', error);
     }
+
+    this.sessionOnlyData.set(locale, data);
+    storageSaveFailed.value = true;
+    return false;
   }
 
   /**
-   * Load form data from encrypted local storage
+   * Load form data from encrypted local storage, or from memory when it could not be saved
    */
   loadFromStorage(locale = 'au'): StoredFinancialData | null {
+    const fromSession = this.sessionOnlyData.get(locale);
+    if (fromSession) {
+      return withNormalizedReverseMortgagePlan(fromSession);
+    }
+
     try {
-      const data = getSecureItem<StoredFinancialData>(getStorageKey(locale));
-      return data ? { ...data, reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan) } : null;
+      const key = getStorageKey(locale);
+      const data = getSecureItem<StoredFinancialData>(key);
+      if (!data) {
+        return null;
+      }
+
+      // An earlier version stored the plan as plaintext. Save it encrypted now, when encryption works.
+      if (isPlaintextItem(key)) {
+        this.saveToStorage(data, locale);
+      }
+      return withNormalizedReverseMortgagePlan(data);
     } catch (error) {
       console.warn('Failed to load from localStorage:', error);
       return null;
@@ -248,6 +282,7 @@ export class FormStorageService {
    * Clear all stored data
    */
   clearStorage(locale = 'au'): void {
+    this.sessionOnlyData.delete(locale);
     try {
       localStorage.removeItem(getStorageKey(locale));
     } catch (error) {
