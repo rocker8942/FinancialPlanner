@@ -27,7 +27,7 @@ FinancialPlanner/
 | Profile input | `Frontend/src/components/AssetInputFormRefactored.vue` | Composes grouped forms; emits complete profile |
 | Financial algorithms | `Shared/src/calculations/` | Preferred source of business-logic changes |
 | Country tax/pension rules | `Shared/src/countries/{au,kr}/` | Config, pension, and tax implementations |
-| Browser persistence | `Frontend/src/services/formStorageService.ts`, `Frontend/src/utils/encryption.ts` | Locale-keyed and encrypted |
+| Browser persistence/share links | `Frontend/src/services/formStorageService.ts`, `Frontend/src/utils/encryption.ts` | Locale-keyed and encrypted |
 | MCP contracts | `MCP/src/index.ts`, `MCP/src/tools/` | Zod schemas and two stdio tools |
 | API composition | `Backend/Program.cs` | JWT, EF Core, Swagger, controllers |
 | CI/deploy | `azure-pipelines.yml`, `Frontend/public/web.config` | Frontend only; IIS SPA fallback |
@@ -52,7 +52,7 @@ FinancialPlanner/
 - Income is gross package including tax and super. Disposable income subtracts super contribution, tax, and mortgage interest.
 - Net financial assets combine net savings, mortgage impact, and superannuation. Expense optimization targets near-zero wealth at plan end.
 - Authentication and Settings UI are dormant. Do not expose Settings or enforce auth without deliberately re-enabling the whole flow.
-- Do not put financial data in URLs. The planner ignores query parameters and fragments; the share-link feature was removed.
+- Keep encrypted/share URLs free of plaintext financial field names and values.
 
 ## ANTI-PATTERNS
 
