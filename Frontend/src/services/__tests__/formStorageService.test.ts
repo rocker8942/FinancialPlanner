@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { formStorageService, storageSaveFailed, type StoredFinancialData } from '../formStorageService'
+import { computed, ref } from 'vue'
+import { FormStorageService, formStorageService, type StoredFinancialData } from '../formStorageService'
 
 const reverseMortgagePlan = {
   enabled: true,
@@ -134,9 +135,11 @@ describe('FormStorageService when a save fails', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    formStorageService.cancelAutoSave()
     formStorageService.clearStorage('au')
+    formStorageService.clearStorage('kr')
     localStorage.clear()
-    storageSaveFailed.value = false
+    vi.useRealTimers()
   })
 
   it('stores nothing as plaintext when encryption fails and keeps the plan in memory', () => {
@@ -150,7 +153,7 @@ describe('FormStorageService when a save fails', () => {
 
     expect(saved).toBe(false)
     expect(setItem).not.toHaveBeenCalled()
-    expect(storageSaveFailed.value).toBe(true)
+    expect(formStorageService.getSaveStatus('au')).toBe('failed')
   })
 
   it('keeps the plan in memory when the browser rejects the write', () => {
@@ -161,7 +164,7 @@ describe('FormStorageService when a save fails', () => {
     const saved = formStorageService.saveToStorage(plan, 'au')
 
     expect(saved).toBe(false)
-    expect(storageSaveFailed.value).toBe(true)
+    expect(formStorageService.getSaveStatus('au')).toBe('failed')
   })
 
   it('loads the newest plan from memory for the rest of the session', () => {
@@ -175,7 +178,7 @@ describe('FormStorageService when a save fails', () => {
     const loaded = formStorageService.loadFromStorage('au')
 
     expect(loaded?.savings).toBe(4321)
-    expect(storageSaveFailed.value).toBe(true)
+    expect(formStorageService.getSaveStatus('au')).toBe('failed')
   })
 
   it('stores the plan encrypted at the next successful save', () => {
@@ -188,7 +191,7 @@ describe('FormStorageService when a save fails', () => {
     const saved = formStorageService.saveToStorage(plan, 'au')
 
     expect(saved).toBe(true)
-    expect(storageSaveFailed.value).toBe(false)
+    expect(formStorageService.getSaveStatus('au')).toBe('idle')
     expect(localStorage.getItem(storageKey)?.startsWith('encrypted:')).toBe(true)
     expect(formStorageService.loadFromStorage('au')?.savings).toBe(4321)
   })
@@ -200,7 +203,7 @@ describe('FormStorageService when a save fails', () => {
 
     expect(loaded?.savings).toBe(4321)
     expect(localStorage.getItem(storageKey)?.startsWith('encrypted:')).toBe(true)
-    expect(storageSaveFailed.value).toBe(false)
+    expect(formStorageService.getSaveStatus('au')).toBe('idle')
   })
 
   it('still loads a plaintext plan when it cannot be saved encrypted yet', () => {
@@ -212,6 +215,69 @@ describe('FormStorageService when a save fails', () => {
     const loaded = formStorageService.loadFromStorage('au')
 
     expect(loaded?.savings).toBe(4321)
-    expect(storageSaveFailed.value).toBe(true)
+    expect(formStorageService.getSaveStatus('au')).toBe('failed')
+  })
+
+  it('keeps the displayed draft marked unsaved when the other locale migrates, until the draft itself is saved', () => {
+    const koreanKey = 'financialPlannerData_kr'
+    const locale = ref('au')
+    const displayedStatus = computed(() => formStorageService.getSaveStatus(locale.value))
+    const priorPlan = { ...plan, currentAge: 57 }
+    const australianEdit = { ...priorPlan, currentAge: 58 }
+    formStorageService.saveToStorage(priorPlan, 'au')
+    const persistedAustralia = localStorage.getItem(storageKey)
+    localStorage.setItem(koreanKey, JSON.stringify({ ...plan, currentAge: 44 }))
+
+    const originalSetItem = Storage.prototype.setItem
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage, key, value
+    ) {
+      if (key === storageKey) throw new DOMException('Synthetic refusal', 'QuotaExceededError')
+      originalSetItem.call(this, key, value)
+    })
+
+    expect(formStorageService.saveToStorage(australianEdit, 'au')).toBe(false)
+    expect(displayedStatus.value).toBe('failed')
+    locale.value = 'kr'
+    expect(formStorageService.loadFromStorage('kr')?.currentAge).toBe(44)
+    expect(displayedStatus.value).toBe('idle')
+    const persistedKorea = localStorage.getItem(koreanKey)
+    expect(persistedKorea).toMatch(/^encrypted:/)
+
+    locale.value = 'au'
+    expect(formStorageService.loadFromStorage('au')?.currentAge).toBe(58)
+    expect(displayedStatus.value).toBe('failed')
+    expect(localStorage.getItem(storageKey)).toBe(persistedAustralia)
+    expect(new FormStorageService().loadFromStorage('au')?.currentAge).toBe(57)
+
+    write.mockRestore()
+    expect(formStorageService.saveToStorage(australianEdit, 'au')).toBe(true)
+    expect(displayedStatus.value).toBe('idle')
+    expect(localStorage.getItem(storageKey)).toMatch(/^encrypted:/)
+    expect(new FormStorageService().loadFromStorage('au')?.currentAge).toBe(58)
+    expect(localStorage.getItem(koreanKey)).toBe(persistedKorea)
+  })
+
+  it('keeps each locale’s latest pending edit until that locale’s debounced write completes', () => {
+    vi.useFakeTimers()
+    const koreanKey = 'financialPlannerData_kr'
+    formStorageService.autoSave({ ...plan, currentAge: 57 }, 'au')
+    formStorageService.autoSave({ ...plan, currentAge: 44 }, 'kr')
+    formStorageService.autoSave({ ...plan, currentAge: 58 }, 'au')
+
+    expect(formStorageService.getSaveStatus('au')).toBe('saving')
+    expect(formStorageService.getSaveStatus('kr')).toBe('saving')
+    expect(formStorageService.loadFromStorage('au')?.currentAge).toBe(58)
+    expect(formStorageService.loadFromStorage('kr')?.currentAge).toBe(44)
+    expect(localStorage.getItem(storageKey)).toBeNull()
+    expect(localStorage.getItem(koreanKey)).toBeNull()
+
+    vi.advanceTimersByTime(500)
+
+    expect(formStorageService.getSaveStatus('au')).toBe('idle')
+    expect(formStorageService.getSaveStatus('kr')).toBe('idle')
+    const freshSession = new FormStorageService()
+    expect(freshSession.loadFromStorage('au')?.currentAge).toBe(58)
+    expect(freshSession.loadFromStorage('kr')?.currentAge).toBe(44)
   })
 })

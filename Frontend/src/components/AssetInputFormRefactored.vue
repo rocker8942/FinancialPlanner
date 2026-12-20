@@ -10,7 +10,7 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-9a2 2 0 00-2-2H6a2 2 0 00-2 2v9a2 2 0 002 2z"></path>
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 11V7a2 2 0 114 0v4"></path>
       </svg>
-      <span>{{ storageSaveFailed ? $t('form.storage_save_failed_notice') : $t('form.privacy_notice') }}</span>
+      <span>{{ $t(storageNoticeKey) }}</span>
     </div>
 
     <!-- Personal Profile Section -->
@@ -121,7 +121,7 @@ import IncomeExpensesForm from './forms/IncomeExpensesForm.vue';
 import AdvancedOptionsForm from './forms/AdvancedOptionsForm.vue';
 import LifeEventsForm from './forms/LifeEventsForm.vue';
 import HousePurchaseForm from './forms/HousePurchaseForm.vue';
-import { formStorageService, storageSaveFailed, type StoredFinancialData } from '../services/formStorageService';
+import { formStorageService, type StoredFinancialData } from '../services/formStorageService';
 import { calculateDisposableIncome, calculateExpenseToZeroNetWorth } from '../utils/financialPlan';
 import { auCountryConfig, krCountryConfig } from '../utils/calculations/financialPlanOrchestrator';
 import { formatCurrency } from '../utils/formatters';
@@ -133,6 +133,13 @@ const emit = defineEmits<{
   'update': [profile: FinancialProfile];
 }>();
 const localeStore = useLocaleStore();
+const storageSaveStatus = computed(() => formStorageService.getSaveStatus(localeStore.locale));
+const storageSaveFailed = computed(() => storageSaveStatus.value === 'failed');
+const storageNoticeKey = computed(() => {
+  if (storageSaveFailed.value) return 'form.storage_save_failed_notice';
+  if (storageSaveStatus.value === 'saving') return 'form.storage_saving_notice';
+  return 'form.privacy_notice';
+});
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
 const fmt = (value: number) => formatCurrency(value, localeStore.locale);
 

@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { shallowReactive } from 'vue';
 import { setSecureItem, getSecureItem, isPlaintextItem } from '../utils/encryption';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
@@ -6,9 +6,6 @@ import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils
 // Storage keys
 const getStorageKey = (locale: string) => `financialPlannerData_${locale}`;
 const AUTO_SAVE_DEBOUNCE_MS = 500;
-
-// True while a plan could not be saved in encrypted form and is kept in memory for this session only
-export const storageSaveFailed = ref(false);
 
 const withNormalizedReverseMortgagePlan = (data: StoredFinancialData): StoredFinancialData => ({
   ...data,
@@ -101,19 +98,27 @@ export interface StoredFinancialData {
 }
 
 export class FormStorageService {
-  private autoSaveTimeout: number | null = null;
-  // Plans that could not be saved in encrypted form, kept in memory for this session only, by locale
-  private sessionOnlyData = new Map<string, StoredFinancialData>();
+  private readonly pendingSaves = shallowReactive(new Map<string, {
+    data: StoredFinancialData;
+    timeout: number;
+  }>());
+  // Plans whose save failed, kept in memory for this session only.
+  private readonly sessionOnlyData = shallowReactive(new Map<string, StoredFinancialData>());
+
+  getSaveStatus(locale = 'au'): 'saving' | 'failed' | 'idle' {
+    if (this.pendingSaves.has(locale)) return 'saving';
+    return this.sessionOnlyData.has(locale) ? 'failed' : 'idle';
+  }
   
   /**
    * Save form data to encrypted local storage
    * @returns False when the data could not be stored: it is then kept in memory for this session only, and never written as plaintext
    */
   saveToStorage(data: StoredFinancialData, locale = 'au'): boolean {
+    this.cancelPendingSave(locale);
     try {
       if (setSecureItem(getStorageKey(locale), data)) {
         this.sessionOnlyData.delete(locale);
-        storageSaveFailed.value = false;
         return true;
       }
     } catch (error) {
@@ -121,15 +126,14 @@ export class FormStorageService {
     }
 
     this.sessionOnlyData.set(locale, data);
-    storageSaveFailed.value = true;
     return false;
   }
 
   /**
-   * Load form data from encrypted local storage, or from memory when it could not be saved
+   * Load the latest draft, including edits awaiting a save or kept in memory after a failure.
    */
   loadFromStorage(locale = 'au'): StoredFinancialData | null {
-    const fromSession = this.sessionOnlyData.get(locale);
+    const fromSession = this.pendingSaves.get(locale)?.data ?? this.sessionOnlyData.get(locale);
     if (fromSession) {
       return withNormalizedReverseMortgagePlan(fromSession);
     }
@@ -156,16 +160,9 @@ export class FormStorageService {
    * Auto-save with debouncing to prevent excessive writes
    */
   autoSave(data: StoredFinancialData, locale = 'au'): void {
-    // Clear existing timeout
-    if (this.autoSaveTimeout) {
-      clearTimeout(this.autoSaveTimeout);
-    }
-    
-    // Set new timeout for debounced save
-    this.autoSaveTimeout = window.setTimeout(() => {
-      this.saveToStorage(data, locale);
-      this.autoSaveTimeout = null;
-    }, AUTO_SAVE_DEBOUNCE_MS);
+    this.cancelPendingSave(locale);
+    const timeout = window.setTimeout(() => this.saveToStorage(data, locale), AUTO_SAVE_DEBOUNCE_MS);
+    this.pendingSaves.set(locale, { data, timeout });
   }
   
   /**
@@ -282,6 +279,7 @@ export class FormStorageService {
    * Clear all stored data
    */
   clearStorage(locale = 'au'): void {
+    this.cancelPendingSave(locale);
     this.sessionOnlyData.delete(locale);
     try {
       localStorage.removeItem(getStorageKey(locale));
@@ -353,10 +351,17 @@ export class FormStorageService {
    * Cancel any pending auto-save
    */
   cancelAutoSave(): void {
-    if (this.autoSaveTimeout) {
-      clearTimeout(this.autoSaveTimeout);
-      this.autoSaveTimeout = null;
+    for (const locale of this.pendingSaves.keys()) {
+      this.cancelPendingSave(locale);
     }
+  }
+
+  private cancelPendingSave(locale: string): void {
+    const pending = this.pendingSaves.get(locale);
+    if (!pending) return;
+
+    window.clearTimeout(pending.timeout);
+    this.pendingSaves.delete(locale);
   }
 }
 
