@@ -67,8 +67,8 @@ export default defineConfig({
         },
       },
     },
-    // Enable source maps for better debugging
-    sourcemap: true,
+    // No source maps in the build: they exposed the full source of the site on the public host.
+    sourcemap: false,
     // Increase chunk size warning limit (we're optimizing chunks now)
     chunkSizeWarningLimit: 1000,
   },

@@ -1,11 +1,16 @@
-import { setSecureItem, getSecureItem } from '../utils/encryption';
-import { generateShareableUrl } from '../utils/formatters';
+import { shallowReactive } from 'vue';
+import { setSecureItem, getSecureItem, isPlaintextItem } from '../utils/encryption';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
 // Storage keys
 const getStorageKey = (locale: string) => `financialPlannerData_${locale}`;
 const AUTO_SAVE_DEBOUNCE_MS = 500;
+
+const withNormalizedReverseMortgagePlan = (data: StoredFinancialData): StoredFinancialData => ({
+  ...data,
+  reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan)
+});
 
 const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
   enabled: false,
@@ -93,26 +98,58 @@ export interface StoredFinancialData {
 }
 
 export class FormStorageService {
-  private autoSaveTimeout: number | null = null;
+  private readonly pendingSaves = shallowReactive(new Map<string, {
+    data: StoredFinancialData;
+    timeout: number;
+  }>());
+  // Plans whose save failed, kept in memory for this session only.
+  private readonly sessionOnlyData = shallowReactive(new Map<string, StoredFinancialData>());
+
+  getSaveStatus(locale = 'au'): 'saving' | 'failed' | 'idle' {
+    if (this.pendingSaves.has(locale)) return 'saving';
+    return this.sessionOnlyData.has(locale) ? 'failed' : 'idle';
+  }
   
   /**
    * Save form data to encrypted local storage
+   * @returns False when the data could not be stored: it is then kept in memory for this session only, and never written as plaintext
    */
-  saveToStorage(data: StoredFinancialData, locale = 'au'): void {
+  saveToStorage(data: StoredFinancialData, locale = 'au'): boolean {
+    this.cancelPendingSave(locale);
     try {
-      setSecureItem(getStorageKey(locale), data);
+      if (setSecureItem(getStorageKey(locale), data)) {
+        this.sessionOnlyData.delete(locale);
+        return true;
+      }
     } catch (error) {
       console.error('Failed to save to localStorage:', error);
     }
+
+    this.sessionOnlyData.set(locale, data);
+    return false;
   }
 
   /**
-   * Load form data from encrypted local storage
+   * Load the latest draft, including edits awaiting a save or kept in memory after a failure.
    */
   loadFromStorage(locale = 'au'): StoredFinancialData | null {
+    const fromSession = this.pendingSaves.get(locale)?.data ?? this.sessionOnlyData.get(locale);
+    if (fromSession) {
+      return withNormalizedReverseMortgagePlan(fromSession);
+    }
+
     try {
-      const data = getSecureItem<StoredFinancialData>(getStorageKey(locale));
-      return data ? { ...data, reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan) } : null;
+      const key = getStorageKey(locale);
+      const data = getSecureItem<StoredFinancialData>(key);
+      if (!data) {
+        return null;
+      }
+
+      // An earlier version stored the plan as plaintext. Save it encrypted now, when encryption works.
+      if (isPlaintextItem(key)) {
+        this.saveToStorage(data, locale);
+      }
+      return withNormalizedReverseMortgagePlan(data);
     } catch (error) {
       console.warn('Failed to load from localStorage:', error);
       return null;
@@ -123,16 +160,9 @@ export class FormStorageService {
    * Auto-save with debouncing to prevent excessive writes
    */
   autoSave(data: StoredFinancialData, locale = 'au'): void {
-    // Clear existing timeout
-    if (this.autoSaveTimeout) {
-      clearTimeout(this.autoSaveTimeout);
-    }
-    
-    // Set new timeout for debounced save
-    this.autoSaveTimeout = window.setTimeout(() => {
-      this.saveToStorage(data, locale);
-      this.autoSaveTimeout = null;
-    }, AUTO_SAVE_DEBOUNCE_MS);
+    this.cancelPendingSave(locale);
+    const timeout = window.setTimeout(() => this.saveToStorage(data, locale), AUTO_SAVE_DEBOUNCE_MS);
+    this.pendingSaves.set(locale, { data, timeout });
   }
   
   /**
@@ -246,31 +276,11 @@ export class FormStorageService {
   }
 
   /**
-   * Generate shareable URL from current data
-   */
-  async generateShareableUrl(data: StoredFinancialData): Promise<string> {
-    const profile = this.storageDataToFinancialProfile(data);
-    return generateShareableUrl(profile);
-  }
-  
-  /**
-   * Copy shareable URL to clipboard
-   */
-  async copyShareableUrl(data: StoredFinancialData): Promise<boolean> {
-    try {
-      const shareableUrl = await this.generateShareableUrl(data);
-      await navigator.clipboard.writeText(shareableUrl);
-      return true;
-    } catch (error) {
-      console.error('Failed to copy to clipboard:', error);
-      return false;
-    }
-  }
-  
-  /**
    * Clear all stored data
    */
   clearStorage(locale = 'au'): void {
+    this.cancelPendingSave(locale);
+    this.sessionOnlyData.delete(locale);
     try {
       localStorage.removeItem(getStorageKey(locale));
     } catch (error) {
@@ -341,10 +351,17 @@ export class FormStorageService {
    * Cancel any pending auto-save
    */
   cancelAutoSave(): void {
-    if (this.autoSaveTimeout) {
-      clearTimeout(this.autoSaveTimeout);
-      this.autoSaveTimeout = null;
+    for (const locale of this.pendingSaves.keys()) {
+      this.cancelPendingSave(locale);
     }
+  }
+
+  private cancelPendingSave(locale: string): void {
+    const pending = this.pendingSaves.get(locale);
+    if (!pending) return;
+
+    window.clearTimeout(pending.timeout);
+    this.pendingSaves.delete(locale);
   }
 }
 

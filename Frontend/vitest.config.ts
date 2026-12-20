@@ -1,8 +1,14 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   plugins: [vue()],
+  resolve: {
+    alias: {
+      'shared-calculations': fileURLToPath(new URL('../Shared/src/index.ts', import.meta.url))
+    }
+  },
   test: {
     environment: 'jsdom',
     globals: true,
@@ -16,4 +22,4 @@ export default defineConfig({
       '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build}.config.*'
     ]
   }
-}) 
+})

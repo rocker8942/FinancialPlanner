@@ -4,6 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
     <meta name="robots" content="index, follow" />
+
+    <!-- Old share links carried financial data in the query string and the fragment. The planner never
+         reads the address bar, so drop both now, and from every URL the app pushes later, before any
+         other script on this page can see them. GA4 reads the address bar as it is for the page view it
+         sends on a route change and reports the previous URL as the referrer, so this keeps both clean. -->
+    <script>
+      (function (history) {
+        var pathOnly = function (url) {
+          try {
+            return new URL(url, location.href).pathname;
+          } catch (e) {
+            return location.pathname;
+          }
+        };
+        if (location.search || location.hash) {
+          history.replaceState(history.state, '', pathOnly(location.href));
+        }
+        ['pushState', 'replaceState'].forEach(function (name) {
+          var original = history[name];
+          history[name] = function (state, title, url) {
+            return original.call(this, state, title, url ? pathOnly(url) : url);
+          };
+        });
+      })(window.history);
+    </script>
     
     <!-- Primary Meta Tags -->
     <title>Australian Retirement Planner | Free Financial Planning Calculator with Age Pension Integration</title>
@@ -36,9 +61,10 @@
     <meta property="twitter:description" content="Plan your Australian retirement with our free calculator. Includes Age Pension, superannuation, and tax calculations. Private & secure." />
     <meta property="twitter:image" content="https://retire.moneystock.net/og-image.png" />
     
-    <!-- Preload critical resources -->
-    <link rel="preload" href="https://fonts.googleapis.com/icon?family=Material+Icons" as="style" onload="this.onload=null;this.rel='stylesheet'">
-    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons"></noscript>
+    <!-- Material Icons, loaded as a plain stylesheet. The Content-Security-Policy in public/web.config
+         allows the two inline scripts of this page by hash and no inline event handler, so the old
+         onload trick for this link is not used. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons">
     
     <!-- DNS prefetch for external domains -->
     <link rel="dns-prefetch" href="//fonts.googleapis.com">
@@ -58,9 +84,25 @@
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
-      gtag('config', 'G-H2WDYPSS3L', {
+      // Privacy: GA4 gets the origin and the path of the page only. The query string and the fragment
+      // are never sent, and the referrer is reduced to its origin.
+      var measured = {
         page_title: 'Australian Retirement Planner',
-        page_location: window.location.href,
+        page_location: window.location.origin + window.location.pathname
+      };
+      var referrerOrigin = '';
+      try {
+        referrerOrigin = new URL(document.referrer).origin;
+      } catch (e) {}
+      if (document.referrer === '') {
+        // No referrer: nothing to send.
+      } else if (referrerOrigin.indexOf('http') === 0) {
+        measured.page_referrer = referrerOrigin;
+      } else {
+        measured.ignore_referrer = true;
+      }
+      gtag('set', measured);
+      gtag('config', 'G-H2WDYPSS3L', {
         custom_map: {'custom_parameter_1': 'australia_retirement_tool'}
       });
     </script>

@@ -1,12 +1,16 @@
 <template>
   <form class="asset-form">
-    <!-- Privacy Notice -->
-    <div class="privacy-notice">
+    <!-- Privacy Notice. When the plan cannot be saved, the notice says so instead. -->
+    <div
+      class="privacy-notice"
+      :class="{ 'privacy-notice--unsaved': storageSaveFailed }"
+      :role="storageSaveFailed ? 'alert' : undefined"
+    >
       <svg class="privacy-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-9a2 2 0 00-2-2H6a2 2 0 00-2 2v9a2 2 0 002 2z"></path>
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 11V7a2 2 0 114 0v4"></path>
       </svg>
-      <span>{{ $t('form.privacy_notice') }}</span>
+      <span>{{ $t(storageNoticeKey) }}</span>
     </div>
 
     <!-- Personal Profile Section -->
@@ -105,20 +109,6 @@
         {{ $t('form.auto_optimize.label') }} {{ fmt(calculatedOptimalExpense) }}
       </span>
     </div>
-
-    <!-- Share Button -->
-    <div class="form-actions">
-      <button 
-        type="button" 
-        :class="['share-btn', { success: shareSuccess }]" 
-        @click="handleShare"
-        :disabled="shareButtonDisabled"
-        :title="shareButtonDisabled ? 'Enter some financial data to share' : 'Copy secure, encrypted shareable link to clipboard'"
-      >
-        <span class="material-icons share-icon">{{ shareSuccess ? 'check' : 'share' }}</span>
-        <span>{{ shareSuccess ? $t('form.share.success') : $t('form.share.button') }}</span>
-      </button>
-    </div>
   </form>
 </template>
 
@@ -139,16 +129,17 @@ import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
-// Props interface for URL parameters
-interface Props {
-  urlParams?: Partial<StoredFinancialData>;
-}
-
-const props = defineProps<Props>();
 const emit = defineEmits<{
   'update': [profile: FinancialProfile];
 }>();
 const localeStore = useLocaleStore();
+const storageSaveStatus = computed(() => formStorageService.getSaveStatus(localeStore.locale));
+const storageSaveFailed = computed(() => storageSaveStatus.value === 'failed');
+const storageNoticeKey = computed(() => {
+  if (storageSaveFailed.value) return 'form.storage_save_failed_notice';
+  if (storageSaveStatus.value === 'saving') return 'form.storage_saving_notice';
+  return 'form.privacy_notice';
+});
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
 const fmt = (value: number) => formatCurrency(value, localeStore.locale);
 
@@ -233,19 +224,7 @@ const housePurchasePlan = ref<HousePurchasePlan>({
   downPaymentPercent: 20
 });
 
-// Share functionality state
-const shareSuccess = ref(false);
-
 // Computed properties
-const shareButtonDisabled = computed(() => {
-  // Button is disabled if no meaningful data is entered
-  return personalProfile.value.currentAge <= 18 && 
-         incomeExpenses.value.salary <= 0 && 
-         assets.value.savings <= 0 && 
-         assets.value.propertyAssets <= 0 && 
-         assets.value.superannuationBalance <= 0;
-});
-
 const currentFinancialProfile = computed((): FinancialProfile => {
   const isKr = localeStore.locale === 'kr';
   return {
@@ -358,27 +337,14 @@ const collectAllFormData = (): StoredFinancialData => {
   };
 };
 
-// Load data from storage or URL params
+// Load data from storage
 const loadData = () => {
-  // Priority: URL params > Local storage > Defaults
-  if (props.urlParams && Object.keys(props.urlParams).length > 0) {
-    loadFromUrlParams(props.urlParams);
-  } else {
-    loadFromStorage();
-  }
+  loadFromStorage();
 };
 
 const loadFromStorage = () => {
   const savedData = formStorageService.loadOrDefault(localeStore.locale);
   populateFormsFromData(savedData);
-};
-
-const loadFromUrlParams = (params: Partial<StoredFinancialData>) => {
-  const defaultData = formStorageService.getDefaultValues();
-  const mergedData = { ...defaultData, ...params };
-  populateFormsFromData(mergedData);
-  // Save to local storage after loading from URL
-  autoSaveToStorage();
 };
 
 const populateFormsFromData = (data: StoredFinancialData) => {
@@ -429,23 +395,6 @@ const populateFormsFromData = (data: StoredFinancialData) => {
 
   if (data.housePurchasePlan) {
     housePurchasePlan.value = data.housePurchasePlan;
-  }
-};
-
-// Share functionality
-const handleShare = async () => {
-  try {
-    const allData = collectAllFormData();
-    const success = await formStorageService.copyShareableUrl(allData);
-    
-    if (success) {
-      shareSuccess.value = true;
-      setTimeout(() => {
-        shareSuccess.value = false;
-      }, 2000);
-    }
-  } catch (error) {
-    console.error('Failed to share:', error);
   }
 };
 
@@ -540,6 +489,16 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+/* The plan is kept in memory only: warn instead of promising that it is stored */
+.privacy-notice--unsaved {
+  border-color: #f59e0b;
+  color: var(--text-label);
+}
+
+.privacy-notice--unsaved .privacy-icon {
+  color: #f59e0b;
+}
+
 .auto-optimize-info {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -565,55 +524,6 @@ onMounted(() => {
   margin-bottom: 0.5rem;
 }
 
-.form-actions {
-  display: flex;
-  justify-content: center;
-  margin-top: 1.5rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--border-color);
-}
-
-.share-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #14b8a6;
-  border: none;
-  color: white;
-  padding: 0.75rem 1.5rem;
-  border-radius: 0.375rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  font-size: 0.875rem;
-}
-
-.share-btn:hover {
-  background: #0d9488;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 8px rgba(20, 184, 166, 0.3);
-}
-
-.share-btn:active {
-  transform: translateY(0);
-}
-
-.share-btn:disabled {
-  background: #6b7280;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.share-btn.success {
-  background: #10b981;
-}
-
-.share-icon {
-  width: 1rem;
-  height: 1rem;
-}
-
 @media (max-width: 640px) {
   .asset-form {
     padding: 0.75rem;
@@ -623,11 +533,6 @@ onMounted(() => {
   
   .privacy-notice {
     padding: 0.5rem;
-    font-size: 0.8rem;
-  }
-  
-  .share-btn {
-    padding: 0.625rem 1.25rem;
     font-size: 0.8rem;
   }
 }

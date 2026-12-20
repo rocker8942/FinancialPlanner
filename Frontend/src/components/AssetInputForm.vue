@@ -441,20 +441,6 @@
       <span class="expense-info">Auto-calculated annual expense: {{ formatCurrency(calculatedExpense) }}</span>
     </div>
 
-    <!-- Share Button -->
-    <div class="form-group">
-      <button 
-        type="button" 
-        :class="['share-btn', { success: shareSuccess }]" 
-        @click="handleShare"
-        :disabled="shareButtonDisabled"
-        :title="shareButtonDisabled ? 'Enter some financial data to share' : 'Copy secure, encrypted shareable link to clipboard'"
-      >
-        <span class="material-icons share-icon">{{ shareSuccess ? 'check' : 'share' }}</span>
-        <span>{{ shareSuccess ? 'Secure Link Copied!' : 'Share Plan' }}</span>
-      </button>
-    </div>
-
     <!-- Button removed: calculation is now automatic on input change -->
   </form>
 </template>
@@ -465,14 +451,10 @@ import { getFinancialProfile } from '../services/api';
 import { calculateDisposableIncome } from '../utils/financialPlan';
 import { optimizeExpenseToZeroNetWorth } from '../utils/calculations/expenseOptimizer';
 import type { FinancialProfile } from '../utils/financialPlan';
-import { formatCurrency, formatNumber, parseFormattedNumber, formatPercentage, generateShareableUrl } from '../utils/formatters';
+import { formatCurrency, formatNumber, parseFormattedNumber, formatPercentage } from '../utils/formatters';
 import { setSecureItem, getSecureItem } from '../utils/encryption';
 
 const emit = defineEmits(['update']);
-
-const props = defineProps<{
-  urlParams?: Partial<FinancialProfile>;
-}>();
 
 const isLoaded = ref(false);
 
@@ -582,18 +564,8 @@ const maxAllowableExpense = computed(() => {
 const zeroNetWorthAtDeath = ref(false);
 const calculatedExpense = ref(0);
 
-// Share functionality
-const shareSuccess = ref(false);
 // Track when expenses were automatically capped
 const expenseWasCapped = ref(false);
-const shareButtonDisabled = computed(() => {
-  // Button is disabled if no meaningful data is entered
-  return currentAge.value <= 18 && 
-         salary.value <= 0 && 
-         savings.value <= 0 && 
-         propertyAssets.value <= 0 && 
-         superannuationBalance.value <= 0;
-});
 
 // Detect when expenses exceed disposable income (show warning)
 const expensesExceedDisposableIncome = computed(() => {
@@ -1425,99 +1397,14 @@ async function load() {
     }
   }
   
-  // Step 2: Override with URL parameters if provided (highest priority)
-  if (props.urlParams && Object.keys(props.urlParams).length > 0) {
-    applyUrlParameters();
-  }
-  
   isLoaded.value = true;
 }
-
-function applyUrlParameters() {
-  if (!props.urlParams) return;
-  
-  // Override values with URL parameters when they exist
-  if (props.urlParams.currentAge !== undefined) currentAge.value = props.urlParams.currentAge;
-  if (props.urlParams.retireAge !== undefined) retireAge.value = props.urlParams.retireAge;
-  if (props.urlParams.superannuationBalance !== undefined) superannuationBalance.value = props.urlParams.superannuationBalance;
-  if (props.urlParams.salary !== undefined) salary.value = props.urlParams.salary;
-  if (props.urlParams.expenses !== undefined) expenses.value = props.urlParams.expenses;
-  if (props.urlParams.propertyAssets !== undefined) propertyAssets.value = props.urlParams.propertyAssets;
-  if (props.urlParams.partnerAge !== undefined) partnerAge.value = props.urlParams.partnerAge;
-  if (props.urlParams.partnerRetireAge !== undefined) partnerRetireAge.value = props.urlParams.partnerRetireAge;
-  if (props.urlParams.savings !== undefined) savings.value = props.urlParams.savings;
-  if (props.urlParams.mortgageBalance !== undefined) mortgageBalance.value = props.urlParams.mortgageBalance;
-  if (props.urlParams.partnerSalary !== undefined) partnerSalary.value = props.urlParams.partnerSalary;
-  if (props.urlParams.relationshipStatus !== undefined) relationshipStatus.value = props.urlParams.relationshipStatus;
-  
-  // Update formatted values and save to localStorage
-  updateFormattedValues();
-  saveToLocalStorage();
-  
-  // The watchEffect will automatically trigger the calculation when values are updated
-}
-
-// Handle share functionality
-async function handleShare() {
-  if (shareButtonDisabled.value) return;
-  
-  try {
-    // Build current profile
-    const profile: FinancialProfile = {
-      propertyAssets: propertyAssets.value,
-      savings: savings.value,
-      mortgageBalance: mortgageBalance.value,
-      mortgageRate: mortgageRate.value,
-      superannuationBalance: superannuationBalance.value,
-      superannuationRate: superannuationRate.value,
-      salary: salary.value,
-      partnerSalary: partnerSalary.value,
-      expenses: expenses.value,
-      currentAge: currentAge.value,
-      retireAge: retireAge.value,
-      deathAge: deathAge.value,
-      savingsGrowthRate: savingsGrowthRate.value,
-      propertyGrowthRate: propertyGrowthRate.value,
-      propertyRentalYield: propertyRentalYield.value,
-      cpiGrowthRate: cpiGrowthRate.value,
-      partnerAge: partnerAge.value,
-      partnerRetireAge: partnerRetireAge.value,
-      relationshipStatus: relationshipStatus.value,
-      isHomeowner: isHomeowner.value
-    };
-
-    // Generate secure shareable URL (encrypted by default)
-    const shareableUrl = generateShareableUrl(profile);
-    
-    // Copy to clipboard
-    await navigator.clipboard.writeText(shareableUrl);
-    
-    // Show success feedback with security information
-    shareSuccess.value = true;
-    setTimeout(() => {
-      shareSuccess.value = false;
-    }, 3000); // Show longer for security message
-    
-  } catch (error) {
-    console.error('Failed to copy to clipboard:', error);
-    // Fallback: try to select text manually
-    // For now, just log the error - in a real app you might show a toast notification
-  }
-}
-
 
 onMounted(() => {
   // Expand 'person profile', close other sections on load
   sectionOpen.value = { profile: true, assets: false, income: false, advanced: false };
   load();
 });
-
-// Watch for changes to urlParams prop
-watch(() => props.urlParams, (newParams) => {
-  if (newParams && Object.keys(newParams).length > 0) {
-    applyUrlParameters();
-  }
-}, { deep: true, immediate: true });
 
 onUnmounted(() => {
   // Clean up any running intervals
@@ -1721,53 +1608,6 @@ onUnmounted(() => {
 
 .submit-btn:active {
   background: #10b981;
-}
-
-.share-btn {
-  width: 100%;
-  padding: 0.6rem 1.2rem;
-  background: #374151;
-  color: #e0e3e8;
-  border: 1px solid #4b5563;
-  border-radius: 6px;
-  font-weight: 600;
-  font-size: 0.9rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-.share-btn:hover:not(:disabled) {
-  background: #4b5563;
-  border-color: #6ee7b7;
-  color: #6ee7b7;
-}
-
-.share-btn:active:not(:disabled) {
-  background: #6b7280;
-  transform: translateY(1px);
-}
-
-.share-btn:disabled {
-  background: #1f2937;
-  color: #6b7280;
-  cursor: not-allowed;
-  opacity: 0.5;
-  border-color: #374151;
-}
-
-.share-icon {
-  font-size: 1rem;
-  transition: color 0.2s ease;
-}
-
-.share-btn.success {
-  background: #10b981;
-  border-color: #10b981;
-  color: white;
 }
 
 .form-section {
