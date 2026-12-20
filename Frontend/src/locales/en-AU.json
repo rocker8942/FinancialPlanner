@@ -71,10 +71,6 @@
       "label": "Auto-calculated annual expense:",
       "toggle_title": "Auto-optimize expenses"
     },
-    "share": {
-      "button": "Share Plan",
-      "success": "Secure Link Copied!"
-    },
     "personal": {
       "relationship_label": "Relationship Status",
       "single": "Single",

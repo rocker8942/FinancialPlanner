@@ -71,10 +71,6 @@
       "label": "자동 계산 연간 지출:",
       "toggle_title": "지출 자동 최적화"
     },
-    "share": {
-      "button": "계획 공유",
-      "success": "보안 링크가 복사되었습니다!"
-    },
     "personal": {
       "relationship_label": "관계 상태",
       "single": "싱글",

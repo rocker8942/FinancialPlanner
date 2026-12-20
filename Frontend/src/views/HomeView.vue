@@ -29,15 +29,14 @@
         />
       </div>
       <div class="dashboard-right">
-        <AssetInputFormRefactored @update="onProfileUpdate" :urlParams="urlParams" />
+        <AssetInputFormRefactored @update="onProfileUpdate" />
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
 import NetWealthChart from '../components/NetWealthChart.vue';
@@ -48,14 +47,11 @@ import { optimizeExpenseToZeroNetWorth } from '../utils/calculations/expenseOpti
 import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { YearlyWealth } from '../utils/models/FinancialTypes';
-import { parseSecureUrlFragment } from '../utils/encryption';
 
 const projection = ref<YearlyWealth[]>([]);
 const currentProfile = ref<FinancialProfile | null>(null);
 const optimalExpense = ref(0);
 const showInflationAdjusted = ref(true);
-const route = useRoute();
-const urlParams = ref<Partial<FinancialProfile>>({});
 const localeStore = useLocaleStore();
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
 
@@ -70,78 +66,6 @@ function onProfileUpdate(profile: FinancialProfile) {
     optimalExpense.value = 0;
   }
 }
-
-function parseUrlParameters() {
-  let params: Partial<FinancialProfile> = {};
-  
-  // First, try to parse encrypted fragment (new secure format)
-  const fragment = window.location.hash.substring(1); // Remove # from fragment
-  if (fragment) {
-    try {
-      const encryptedData = parseSecureUrlFragment<Partial<FinancialProfile>>(fragment);
-      if (encryptedData) {
-        params = encryptedData;
-        console.log('Successfully parsed encrypted URL data');
-        urlParams.value = params;
-        return;
-      }
-    } catch (error) {
-      console.warn('Failed to parse encrypted URL fragment, trying legacy format:', error);
-    }
-  }
-  
-  // Fallback to legacy query parameter parsing
-  const query = route.query;
-  
-  // Parse URL parameters and convert to appropriate types
-  if (query.currentAge) params.currentAge = Number(query.currentAge);
-  if (query.retirementAge) params.retireAge = Number(query.retirementAge);
-  if (query.retireAge) params.retireAge = Number(query.retireAge); // Support both variants
-  if (query.super) params.superannuationBalance = Number(query.super);
-  if (query.income) params.salary = Number(query.income);
-  if (query.expense) params.expenses = Number(query.expense);
-  if (query.investmentProperty) params.propertyAssets = Number(query.investmentProperty);
-  if (query.partnerAge) params.partnerAge = Number(query.partnerAge);
-  if (query.partnerRetirementAge) params.partnerRetireAge = Number(query.partnerRetirementAge);
-  if (query.partnerRetireAge) params.partnerRetireAge = Number(query.partnerRetireAge); // Support both variants
-  if (query.savings) params.savings = Number(query.savings);
-  if (query.mortgage) params.mortgageBalance = Number(query.mortgage);
-  if (query.partnerSalary) params.partnerSalary = Number(query.partnerSalary);
-  
-  // Advanced options
-  if (query.deathAge) params.deathAge = Number(query.deathAge);
-  if (query.propertyGrowthRate) params.propertyGrowthRate = Number(query.propertyGrowthRate) / 100;
-  if (query.savingsGrowthRate) params.savingsGrowthRate = Number(query.savingsGrowthRate) / 100;
-  if (query.mortgageRate) params.mortgageRate = Number(query.mortgageRate) / 100;
-  if (query.superannuationRate) params.superannuationRate = Number(query.superannuationRate) / 100;
-  if (query.cpiGrowthRate) params.cpiGrowthRate = Number(query.cpiGrowthRate) / 100;
-  if (query.propertyRentalYield) params.propertyRentalYield = Number(query.propertyRentalYield) / 100;
-  
-  // Automatically set relationship status to "couple" if any partner parameters are provided
-  const hasPartnerParams = query.partnerAge || query.partnerRetirementAge || query.partnerRetireAge || query.partnerSalary;
-  if (hasPartnerParams) {
-    params.relationshipStatus = 'couple';
-  }
-  
-  if (Object.keys(params).length > 0) {
-    console.log('Parsed legacy URL parameters');
-  }
-  
-  urlParams.value = params;
-}
-
-onMounted(() => {
-  parseUrlParameters();
-});
-
-// Watch for route changes (both query params and hash fragments).
-watch(() => route.query, () => {
-  parseUrlParameters();
-}, { immediate: true });
-
-watch(() => route.hash, () => {
-  parseUrlParameters();
-}, { immediate: true });
 </script>
 
 <style scoped>

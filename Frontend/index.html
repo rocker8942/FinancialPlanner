@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
     <meta name="robots" content="index, follow" />
+
+    <!-- Old share links carried financial data in the query string and the fragment. The planner never
+         reads the address bar, so drop both before any other script on this page can see them. -->
+    <script>
+      if (location.search || location.hash) {
+        history.replaceState(history.state, '', location.pathname);
+      }
+    </script>
     
     <!-- Primary Meta Tags -->
     <title>Australian Retirement Planner | Free Financial Planning Calculator with Age Pension Integration</title>

@@ -1,5 +1,4 @@
 import { setSecureItem, getSecureItem } from '../utils/encryption';
-import { generateShareableUrl } from '../utils/formatters';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { LifeEvent, HousePurchasePlan, ReverseMortgagePlan } from '../utils/models/FinancialTypes';
 
@@ -245,28 +244,6 @@ export class FormStorageService {
     };
   }
 
-  /**
-   * Generate shareable URL from current data
-   */
-  async generateShareableUrl(data: StoredFinancialData): Promise<string> {
-    const profile = this.storageDataToFinancialProfile(data);
-    return generateShareableUrl(profile);
-  }
-  
-  /**
-   * Copy shareable URL to clipboard
-   */
-  async copyShareableUrl(data: StoredFinancialData): Promise<boolean> {
-    try {
-      const shareableUrl = await this.generateShareableUrl(data);
-      await navigator.clipboard.writeText(shareableUrl);
-      return true;
-    } catch (error) {
-      console.error('Failed to copy to clipboard:', error);
-      return false;
-    }
-  }
-  
   /**
    * Clear all stored data
    */

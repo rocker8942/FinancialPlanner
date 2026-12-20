@@ -85,7 +85,7 @@ describe('FormStorageService reverse mortgage persistence', () => {
     loadFromStorage.mockRestore()
   })
 
-  it('normalizes malformed reverse mortgage values during share-profile conversion', () => {
+  it('normalizes malformed reverse mortgage values during profile conversion', () => {
     // Given
     const malformed = formStorageService.getDefaultValues()
     Reflect.set(malformed, 'reverseMortgagePlan', {
