@@ -23,30 +23,29 @@
         </div>
         <!-- Row 2: age + amount + delete -->
         <div class="event-bottom">
-          <div class="age-field">
-            <span class="field-prefix">{{ $t('form.life_events.age_prefix') }}</span>
-            <input
-              class="age-input"
-              type="number"
-              :value="event.age"
-              :min="currentAge"
-              :max="deathAge"
-              @change="updateField(event.id, 'age', clampAge(Number(($event.target as HTMLInputElement).value)))"
-            />
-          </div>
-          <div class="amount-field">
-            <span class="field-prefix">{{ currencySymbol }}</span>
-            <input
-              class="amount-input"
-              type="text"
-              :value="focusedAmountId === event.id ? rawAmountText : formatAmount(event.amount)"
-              @focus="onAmountFocus(event.id, event.amount)"
-              @blur="onAmountBlur(event.id, ($event.target as HTMLInputElement).value)"
-              @input="onAmountInput(($event.target as HTMLInputElement).value)"
-            />
-          </div>
+          <FormInputWithButtons
+            :field-id="`event-age-${event.id}`"
+            :label="$t('form.life_events.age_prefix')"
+            :value="event.age"
+            :show-validation="false"
+            :show-stepper="false"
+            @update:value="updateField(event.id, 'age', $event)"
+          />
+          <FormInputWithButtons
+            :field-id="`event-amount-${event.id}`"
+            :label="$t('planner.event_amount')"
+            :value="event.amount"
+            :format-value="value => formatCurrency(value, localeStore.locale, 12)"
+            :parse-value="value => parsePlannerNumber(value, 'currency')"
+            :show-validation="false"
+            :show-stepper="false"
+            @update:value="updateField(event.id, 'amount', $event)"
+          />
           <button type="button" class="delete-btn" @click="removeEvent(event.id)" title="Remove">×</button>
         </div>
+        <small v-if="event.age < currentAge && !draft?.errors.value[`event-age-${event.id}`]" class="historical-note">
+          {{ $t('planner.historical_event') }}
+        </small>
       </div>
     </div>
 
@@ -57,12 +56,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { computed, inject } from 'vue';
+import FormInputWithButtons from './FormInputWithButtons.vue';
+import { formatCurrency } from '../../utils/formatters';
+import { parsePlannerNumber, plannerDraftKey } from '../../utils/plannerDraft';
 import type { LifeEvent } from '../../utils/models/FinancialTypes';
 import { useLocaleStore } from '../../store/locale';
 
 const localeStore = useLocaleStore();
-const currencySymbol = computed(() => localeStore.locale === 'kr' ? '₩' : '$');
+const draft = inject(plannerDraftKey, null);
 
 const props = defineProps<{
   modelValue: LifeEvent[];
@@ -74,22 +76,9 @@ const emit = defineEmits<{
   'update:modelValue': [value: LifeEvent[]];
 }>();
 
-const focusedAmountId = ref<string | null>(null);
-const rawAmountText = ref('');
-
 const sortedEvents = computed(() =>
   [...props.modelValue].sort((a, b) => a.age - b.age)
 );
-
-function formatAmount(amount: number): string {
-  if (!amount) return '';
-  return amount.toLocaleString('en-AU', { maximumFractionDigits: 0 });
-}
-
-function parseAmount(value: string): number {
-  const cleaned = value.replace(/[^0-9.]/g, '');
-  return Number(cleaned) || 0;
-}
 
 function clampAge(age: number): number {
   return Math.max(props.currentAge, Math.min(props.deathAge, age));
@@ -123,23 +112,9 @@ function updateField(id: string, field: keyof LifeEvent, value: any): void {
   ));
 }
 
-function onAmountFocus(id: string, amount: number): void {
-  focusedAmountId.value = id;
-  rawAmountText.value = amount ? String(amount) : '';
-}
-
-function onAmountInput(value: string): void {
-  rawAmountText.value = value;
-}
-
-function onAmountBlur(id: string, value: string): void {
-  focusedAmountId.value = null;
-  updateField(id, 'amount', parseAmount(value));
-}
 </script>
 
 <style scoped>
-/* Force containment — fieldset ancestors don't constrain width without this */
 .life-events-form {
   width: 100%;
   min-width: 0;
@@ -147,7 +122,6 @@ function onAmountBlur(id: string, value: string): void {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  overflow: hidden;
 }
 
 .events-list {
@@ -171,6 +145,10 @@ function onAmountBlur(id: string, value: string): void {
   gap: 0.3rem;
 }
 
+.historical-note {
+  padding-inline-start: 1.75rem;
+}
+
 .event-top {
   display: flex;
   align-items: center;
@@ -178,13 +156,26 @@ function onAmountBlur(id: string, value: string): void {
   min-width: 0;
 }
 
-/* indent bottom row to sit under the label, not the type button */
 .event-bottom {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: start;
   gap: 0.3rem;
+  padding-inline-start: 1.75rem;
+}
+
+.event-bottom :deep(.form-group) {
   min-width: 0;
-  padding-left: 1.75rem; /* type-btn(1.25rem) + gap(0.4rem) + 0.1rem buffer */
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.event-bottom :deep(label) {
+  font-size: 0.75rem;
+}
+
+.event-bottom :deep(input) {
+  padding-inline: 0.35rem;
 }
 
 .type-btn {
@@ -223,70 +214,8 @@ function onAmountBlur(id: string, value: string): void {
 .label-input::placeholder { color: var(--text-muted); }
 .label-input:focus { outline: none; border-color: var(--accent-text); }
 
-/* age: fixed narrow width; amount: grows to fill */
-.age-field {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  background: var(--bg-input);
-  border: 1px solid var(--border-input);
-  border-radius: 0.25rem;
-  padding: 0 0.3rem;
-  flex-shrink: 0;
-}
-
-.amount-field {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  background: var(--bg-input);
-  border: 1px solid var(--border-input);
-  border-radius: 0.25rem;
-  padding: 0 0.3rem;
-  width: 7rem;
-  max-width: 7rem;
-  flex-shrink: 0;
-  overflow: hidden;
-}
-
-.age-field:focus-within,
-.amount-field:focus-within { border-color: var(--accent-text); }
-
-.field-prefix {
-  font-size: 0.7rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.age-input {
-  width: 2rem;
-  background: transparent;
-  border: none;
-  color: var(--text-primary);
-  padding: 0.3rem 0;
-  font-size: 0.8rem;
-  text-align: center;
-}
-
-.age-input:focus { outline: none; }
-.age-input::-webkit-inner-spin-button,
-.age-input::-webkit-outer-spin-button { -webkit-appearance: none; }
-
-.amount-input {
-  width: 100%;
-  min-width: 0;
-  background: transparent;
-  border: none;
-  color: var(--text-primary);
-  padding: 0.3rem 0;
-  font-size: 0.8rem;
-  text-align: right;
-}
-
-.amount-input:focus { outline: none; }
-
 .delete-btn {
+  margin-top: 1.6rem;
   width: 1.5rem;
   height: 1.5rem;
   flex-shrink: 0;
@@ -334,5 +263,12 @@ function onAmountBlur(id: string, value: string): void {
   border-color: var(--accent-text);
   color: var(--accent-text);
   background: var(--hover-bg);
+}
+
+@media (max-width: 480px) {
+  .event-bottom,
+  .historical-note {
+    padding-inline-start: 0;
+  }
 }
 </style>

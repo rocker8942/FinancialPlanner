@@ -12,7 +12,7 @@ const withNormalizedReverseMortgagePlan = (data: StoredFinancialData): StoredFin
   reverseMortgagePlan: normalizeReverseMortgagePlan(data.reverseMortgagePlan)
 });
 
-const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
+export const getDefaultReverseMortgagePlan = (): ReverseMortgagePlan => ({
   enabled: false,
   startAge: 67,
   initialDrawdown: 0,
@@ -133,26 +133,36 @@ export class FormStorageService {
    * Load the latest draft, including edits awaiting a save or kept in memory after a failure.
    */
   loadFromStorage(locale = 'au'): StoredFinancialData | null {
+    const { data } = this.readLatestDraft(locale);
+    return data ? withNormalizedReverseMortgagePlan(data) : null;
+  }
+
+  /** Distinguish a missing draft from one the planner cannot restore. */
+  readSavedDraft(locale = 'au'): { exists: boolean; data: unknown } {
+    return this.readLatestDraft(locale);
+  }
+
+  private readLatestDraft(locale: string): { exists: boolean; data: StoredFinancialData | null } {
     const fromSession = this.pendingSaves.get(locale)?.data ?? this.sessionOnlyData.get(locale);
     if (fromSession) {
-      return withNormalizedReverseMortgagePlan(fromSession);
+      return { exists: true, data: fromSession };
     }
 
     try {
       const key = getStorageKey(locale);
-      const data = getSecureItem<StoredFinancialData>(key);
-      if (!data) {
-        return null;
+      if (localStorage.getItem(key) === null) {
+        return { exists: false, data: null };
       }
+      const data = getSecureItem<StoredFinancialData>(key);
 
       // An earlier version stored the plan as plaintext. Save it encrypted now, when encryption works.
-      if (isPlaintextItem(key)) {
+      if (data && isPlaintextItem(key)) {
         this.saveToStorage(data, locale);
       }
-      return withNormalizedReverseMortgagePlan(data);
+      return { exists: true, data };
     } catch (error) {
       console.warn('Failed to load from localStorage:', error);
-      return null;
+      return { exists: true, data: null };
     }
   }
 

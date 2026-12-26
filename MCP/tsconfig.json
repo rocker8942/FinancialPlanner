@@ -3,6 +3,9 @@
     "target": "ES2022",
     "module": "Node16",
     "moduleResolution": "Node16",
+    "paths": {
+      "shared-calculations": ["../Shared/src/index.ts"]
+    },
     "lib": ["ES2022"],
     "outDir": "./dist",
     "rootDir": "./src",

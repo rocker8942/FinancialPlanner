@@ -13,6 +13,7 @@ export { optimizeExpenseToZeroNetWorth as calculateExpenseToZeroNetWorth } from 
  */
 export function calculateDisposableIncome(profile: FinancialProfile): number {
   let totalDisposableIncome = 0;
+  const partnerSalary = profile.relationshipStatus === 'couple' ? profile.partnerSalary : 0;
   
   // Calculate user's net income from salary (after taxes)
   if (profile.salary > 0) {
@@ -24,10 +25,10 @@ export function calculateDisposableIncome(profile: FinancialProfile): number {
   }
   
   // Calculate partner's net income from salary (after taxes)
-  if (profile.relationshipStatus === 'couple' && profile.partnerSalary > 0) {
+  if (partnerSalary > 0) {
     // Input salary includes super (12% of total package)
-    const partnerSuperContributions = profile.partnerSalary * 0.12;
-    const partnerTaxableIncome = profile.partnerSalary - partnerSuperContributions;
+    const partnerSuperContributions = partnerSalary * 0.12;
+    const partnerTaxableIncome = partnerSalary - partnerSuperContributions;
     const partnerNetIncome = calculateNetIncome(partnerTaxableIncome);
     totalDisposableIncome += partnerNetIncome;
   }
@@ -47,7 +48,7 @@ export function calculateDisposableIncome(profile: FinancialProfile): number {
     superannuation: profile.superannuationBalance,
     mortgageBalance: profile.mortgageBalance,
     userSalary: profile.salary,
-    partnerSalary: profile.partnerSalary,
+    partnerSalary,
     userAge: profile.currentAge,
     partnerAge: profile.partnerAge
   });

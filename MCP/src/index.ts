@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { calculateRetirementPlan } from './tools/calculateRetirementPlan.js';
-import { optimizeExpense, findOptimalExpense } from './tools/optimizeExpense.js';
+import { optimizeExpense } from './tools/optimizeExpense.js';
 import type { FinancialProfile } from 'shared-calculations';
 
 const server = new McpServer({
@@ -89,23 +89,15 @@ server.tool(
 // Tool: optimize-expense
 server.tool(
   'optimize-expense',
-  'Find the optimal annual expense that would deplete wealth to approximately zero at the plan end age (death age). Uses binary search optimization with cash flow sustainability checks.',
+  'Search for an annual expense that would deplete wealth to approximately zero at the plan end age. Reports feasibility and any limiting factor, with a spending recommendation when feasible.',
   { profile: financialProfileSchema },
   async ({ profile }) => {
     try {
       const result = optimizeExpense(profile as FinancialProfile);
-      const quickResult = findOptimalExpense(profile as FinancialProfile);
       return {
         content: [{
           type: 'text' as const,
-          text: JSON.stringify({
-            optimalAnnualExpense: result.optimalExpense,
-            optimalMonthlyExpense: Math.round(result.optimalExpense / 12),
-            quickEstimate: quickResult,
-            finalWealthAtDeath: result.finalWealth,
-            optimizationIterations: result.iterations,
-            converged: result.converged
-          }, null, 2)
+          text: JSON.stringify(result, null, 2)
         }]
       };
     } catch (error) {

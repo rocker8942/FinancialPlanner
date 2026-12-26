@@ -39,8 +39,8 @@
         </div>
         <div class="summary-text">
           <h3 class="summary-title">{{ $t('summary.optimal_expense') }}</h3>
-          <p class="summary-value">{{ fmt(optimalExpense) }}</p>
-          <p class="summary-subtitle">{{ $t('summary.optimal_subtitle') }}</p>
+          <p class="summary-value">{{ optimalExpense === null ? '—' : fmt(optimalExpense) }}</p>
+          <p class="summary-subtitle">{{ $t(optimalExpense === null ? 'summary.optimal_unavailable' : 'summary.optimal_subtitle') }}</p>
         </div>
       </div>
     </div>
@@ -109,7 +109,8 @@ interface SummaryProps {
   currentAge: number;
   retirementAge: number;
   showInflationAdjusted: boolean;
-  optimalExpense: number;
+  /** Annual spending that reaches zero at the end of the plan; null when the optimizer found no feasible amount. */
+  optimalExpense: number | null;
   cpiGrowthRate: number;
   reverseMortgageEnabled?: boolean;
 }
@@ -286,6 +287,11 @@ const firstPensionAge = computed(() => {
   color: var(--text-muted);
   margin: 0;
   line-height: 1.3;
+}
+
+/* Korean subtitles should wrap between words rather than inside one. */
+:lang(ko) .summary-subtitle {
+  word-break: keep-all;
 }
 
 /* Tablet and small laptop - 3 columns */

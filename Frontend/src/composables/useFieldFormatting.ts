@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { formatCurrency, formatNumber, formatPercentage } from '../utils/formatters';
+import { parsePlannerNumber } from '../utils/plannerDraft';
 
 export interface FormatterConfig {
   type: 'currency' | 'number' | 'percentage' | 'text';
@@ -28,7 +29,7 @@ export function useFieldFormatting(rules: FormattingRules = {}) {
       case 'number':
         return formatNumber(Number(value));
       case 'percentage':
-        return formatPercentage(Number(value));
+        return (Number(value) * 100).toLocaleString('en-US', { maximumFractionDigits: 12, useGrouping: false });
       case 'text':
       default:
         return String(value);
@@ -36,8 +37,6 @@ export function useFieldFormatting(rules: FormattingRules = {}) {
   };
 
   const parseValue = (value: string, config: FormatterConfig): any => {
-    if (!value || value.trim() === '') return config.type === 'text' ? '' : 0;
-    
     switch (config.type) {
       case 'currency':
         return parseCurrencyValue(value, config);
@@ -52,53 +51,11 @@ export function useFieldFormatting(rules: FormattingRules = {}) {
   };
 
   // Specialized parsing functions
-  const parseCurrencyValue = (value: string, config: FormatterConfig): number => {
-    // Remove currency symbols, commas, spaces
-    const cleaned = value.replace(/[,$₩\s]/g, '');
-    let parsed = parseFloat(cleaned);
-    
-    if (isNaN(parsed)) return 0;
-    
-    // Apply constraints
-    if (!config.allowNegative && parsed < 0) parsed = 0;
-    if (config.minValue !== undefined && parsed < config.minValue) parsed = config.minValue;
-    if (config.maxValue !== undefined && parsed > config.maxValue) parsed = config.maxValue;
-    
-    return parsed;
-  };
+  const parseCurrencyValue = (value: string, _config: FormatterConfig): number => parsePlannerNumber(value, 'currency');
 
-  const parseNumberValue = (value: string, config: FormatterConfig): number => {
-    // Remove commas and spaces, but keep decimal point and potential negative sign
-    const cleaned = value.replace(/[,\s]/g, '');
-    let parsed = parseFloat(cleaned);
-    
-    if (isNaN(parsed)) return 0;
-    
-    // Apply constraints
-    if (!config.allowNegative && parsed < 0) parsed = 0;
-    if (config.minValue !== undefined && parsed < config.minValue) parsed = config.minValue;
-    if (config.maxValue !== undefined && parsed > config.maxValue) parsed = config.maxValue;
-    
-    return parsed;
-  };
+  const parseNumberValue = (value: string, _config: FormatterConfig): number => parsePlannerNumber(value);
 
-  const parsePercentageValue = (value: string, config: FormatterConfig): number => {
-    // Remove percentage symbol, commas, spaces
-    const cleaned = value.replace(/[%,\s]/g, '');
-    let parsed = parseFloat(cleaned);
-    
-    if (isNaN(parsed)) return 0;
-    
-    // Convert to decimal (divide by 100)
-    parsed = parsed / 100;
-    
-    // Apply constraints
-    if (!config.allowNegative && parsed < 0) parsed = 0;
-    if (config.minValue !== undefined && parsed < config.minValue) parsed = config.minValue;
-    if (config.maxValue !== undefined && parsed > config.maxValue) parsed = config.maxValue;
-    
-    return parsed;
-  };
+  const parsePercentageValue = (value: string, _config: FormatterConfig): number => parsePlannerNumber(value, 'percentage');
 
   // Field-specific formatting
   const formatField = (fieldName: string, value: any): string => {
@@ -164,6 +121,7 @@ export function useFieldFormatting(rules: FormattingRules = {}) {
     propertyAssets: { type: 'currency', allowNegative: false, minValue: 0 },
     primaryHomeValue: { type: 'currency', allowNegative: false, minValue: 0 },
     savings: { type: 'currency', allowNegative: false, minValue: 0 },
+    krPensionBalance: { type: 'currency', allowNegative: false, minValue: 0 },
     superannuationBalance: { type: 'currency', allowNegative: false, minValue: 0 },
     salary: { type: 'currency', allowNegative: false, minValue: 0 },
     partnerSalary: { type: 'currency', allowNegative: false, minValue: 0 },

@@ -15,7 +15,7 @@
     "mcp-server": "tsx src/index.ts",
     "build": "tsc --build",
     "bundle": "esbuild src/index.ts --bundle --platform=node --target=node18 --outfile=dist/bundle.cjs --format=cjs --banner:js=\"#!/usr/bin/env node\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",

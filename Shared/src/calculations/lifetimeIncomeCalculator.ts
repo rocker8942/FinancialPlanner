@@ -93,6 +93,7 @@ function calculateLifetimePensionIncome(
   countryConfig: ICountryConfig
 ): number {
   let totalPensionIncome = 0;
+  const partnerSalary = profile.relationshipStatus === 'couple' ? profile.partnerSalary : 0;
 
   // Calculate approximate pension income over the lifetime
   for (let age = profile.currentAge; age < profile.deathAge; age++) {
@@ -101,7 +102,7 @@ function calculateLifetimePensionIncome(
 
     // Use CPI-adjusted salaries for pension calculations
     const cpiAdjustedUserSalary = profile.salary * Math.pow(1 + profile.cpiGrowthRate, yearsFromStart);
-    const cpiAdjustedPartnerSalary = profile.partnerSalary * Math.pow(1 + profile.cpiGrowthRate, yearsFromStart);
+    const cpiAdjustedPartnerSalary = partnerSalary * Math.pow(1 + profile.cpiGrowthRate, yearsFromStart);
 
     const currentUserSalary = age <= profile.retireAge ? cpiAdjustedUserSalary : 0;
     const partnerRetireAgeInUserTimeline = profile.currentAge + (profile.partnerRetireAge - profile.partnerAge);
@@ -126,7 +127,7 @@ function calculateLifetimePensionIncome(
       userSalary: currentUserSalary,
       partnerSalary: currentPartnerSalary,
       userPreRetirementSalary: profile.salary,
-      partnerPreRetirementSalary: profile.partnerSalary,
+      partnerPreRetirementSalary: partnerSalary,
       userAge: age,
       partnerAge: currentPartnerAge,
       userBirthYear: currentYear - profile.currentAge,

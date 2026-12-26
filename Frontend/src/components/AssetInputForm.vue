@@ -437,8 +437,8 @@
     </fieldset>
 
     <div v-if="zeroNetWorthAtDeath" class="form-group">
-      <small class="help-text">When enabled, your annual expenses will be automatically calculated and adjusted based on your other inputs to ensure you reach exactly zero net worth at your target age. This maximizes your lifetime spending potential.</small>
-      <span class="expense-info">Auto-calculated annual expense: {{ formatCurrency(calculatedExpense) }}</span>
+      <span v-if="calculatedExpense !== null" class="expense-info">Auto-calculated annual expense: {{ formatCurrency(calculatedExpense) }}</span>
+      <small v-else class="help-text">{{ $t('planner.optimizer.no_feasible') }}</small>
     </div>
 
     <!-- Button removed: calculation is now automatic on input change -->
@@ -562,7 +562,7 @@ const maxAllowableExpense = computed(() => {
 
 // Checkbox for zero net worth at death
 const zeroNetWorthAtDeath = ref(false);
-const calculatedExpense = ref(0);
+const calculatedExpense = ref<number | null>(null);
 
 // Track when expenses were automatically capped
 const expenseWasCapped = ref(false);
@@ -1156,7 +1156,8 @@ watch(zeroNetWorthAtDeath, (checked) => {
       isHomeowner: isHomeowner.value
     };
     const optimizationResult = optimizeExpenseToZeroNetWorth(profile);
-    calculatedExpense.value = optimizationResult.optimalExpense;
+    calculatedExpense.value = optimizationResult.feasible ? optimizationResult.optimalExpense : null;
+    if (calculatedExpense.value === null) return;
     expenses.value = calculatedExpense.value;
     expensesFormatted.value = formatCurrency(calculatedExpense.value);
   }
@@ -1194,7 +1195,8 @@ watch([
       isHomeowner: isHomeowner.value
     };
     const optimizationResult = optimizeExpenseToZeroNetWorth(profile);
-    calculatedExpense.value = optimizationResult.optimalExpense;
+    calculatedExpense.value = optimizationResult.feasible ? optimizationResult.optimalExpense : null;
+    if (calculatedExpense.value === null) return;
     expenses.value = calculatedExpense.value;
     expensesFormatted.value = formatCurrency(calculatedExpense.value);
   }

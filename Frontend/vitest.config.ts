@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import viteConfig from './vite.config'
 
 export default defineConfig({
+  resolve: viteConfig.resolve,
   plugins: [vue()],
   resolve: {
     alias: {

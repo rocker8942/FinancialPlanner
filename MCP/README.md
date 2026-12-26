@@ -53,7 +53,7 @@ Calculates a complete retirement financial plan with year-by-year projections co
 
 Finds the optimal annual (and monthly) living expense that depletes wealth to approximately zero by the plan end age. Uses binary search with cash flow sustainability checks.
 
-**Returns:** optimal annual expense, optimal monthly expense, final wealth at death age, and convergence info.
+Every result includes `feasible`, `limitingFactor` (`working-cash-flow`, `search-bounds`, or `null`), and `optimizationIterations`. If `feasible` is true, the tool also returns the recommended annual and monthly amounts, projected final wealth, a separate quick estimate, and whether the search converged. Use the projected final wealth to see how close the recommendation comes to the target.
 
 ---
 
