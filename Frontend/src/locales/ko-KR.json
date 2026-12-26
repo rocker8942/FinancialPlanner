@@ -11,7 +11,6 @@
     "invalid_saved": "저장된 계획에 잘못된 값이 있습니다. 여기에서 새 전망을 편집하고 저장된 계획을 교체할 수 있습니다.",
     "save_failed": "이 브라우저에 계획을 저장할 수 없습니다. 페이지를 떠나기 전에 다시 시도하세요.",
     "share_failed": "링크를 복사할 수 없습니다. 클립보드 권한을 확인하고 다시 시도하세요.",
-    "end_assets": "계획 종료 시 순금융자산",
     "income_gap": "연간 지출이 예상 가처분 소득을 {amount} 초과합니다. 전망에 가용 저축 사용과 자금 부족 시점이 반영됩니다.",
     "view_results": "전망 결과 보기",
     "salary_help": "세전 연간 급여를 입력하세요. 정확한 금액을 모르면 추정치를 입력하거나 확인할 때까지 기본값 0을 사용하세요.",
@@ -286,7 +285,8 @@
     "retirement_wealth": "은퇴 시 자산",
     "retirement_at_age": "{age}세 기준",
     "optimal_expense": "최적 지출",
-    "optimal_subtitle": "종료 시 0에 도달하는 연간 금액",
+    "optimal_subtitle": "추천 연간 지출",
+    "optimal_unavailable": "실현 가능한 연간 지출 없음",
     "pension": "연금",
     "pension_from_age": "{age}세부터 연간"
   },

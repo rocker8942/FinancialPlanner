@@ -11,7 +11,6 @@
     "invalid_saved": "Your saved plan contains invalid data. You can edit a new estimate here and choose when to replace the saved plan.",
     "save_failed": "This browser could not save your plan. Try again before leaving.",
     "share_failed": "The link could not be copied. Check clipboard access and try again.",
-    "end_assets": "End-of-plan net financial assets",
     "income_gap": "Annual spending exceeds estimated disposable income by {amount}. The projection draws on available savings and shows any funding shortfall.",
     "view_results": "View projection results",
     "salary_help": "Enter annual pay before tax, including employer super. Use a rough estimate if you know it, or leave the default of 0 until you can check.",
@@ -294,7 +293,8 @@
     "retirement_wealth": "Wealth at Retirement",
     "retirement_at_age": "At age {age}",
     "optimal_expense": "Optimal Expense",
-    "optimal_subtitle": "Annual to reach zero at end",
+    "optimal_subtitle": "Suggested annual spending",
+    "optimal_unavailable": "No feasible annual spending",
     "pension": "Age Pension",
     "pension_from_age": "Annual from age {age}"
   },
