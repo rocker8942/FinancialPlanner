@@ -73,6 +73,7 @@
           :current-age="currentProfile?.currentAge || 30"
           :retirement-age="currentProfile?.retireAge || 65"
           :show-inflation-adjusted="showInflationAdjusted"
+          :optimal-expense="optimalExpense"
           :cpi-growth-rate="currentProfile?.cpiGrowthRate ?? 0.025"
           :reverse-mortgage-enabled="currentProfile?.reverseMortgagePlan?.enabled === true"
         />
@@ -108,6 +109,7 @@ import AssetInputFormRefactored from '../components/AssetInputFormRefactored.vue
 import SummaryCards from '../components/SummaryCards.vue';
 import PlanComparison from '../components/PlanComparison.vue';
 import { calculateFinancialPlanModular, auCountryConfig, krCountryConfig } from '../utils/calculations/financialPlanOrchestrator';
+import { optimizeExpenseToZeroNetWorth } from '../utils/calculations/expenseOptimizer';
 import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { YearlyWealth } from '../utils/models/FinancialTypes';
@@ -118,6 +120,9 @@ import { focusIntoView } from '../utils/viewport';
 
 const projection = ref<YearlyWealth[]>([]);
 const currentProfile = ref<FinancialProfile | null>(null);
+// Annual spending that reaches zero at the end of the plan, or null when the optimizer found no feasible amount.
+// It comes from the same optimizer as the form's spending suggestion, so the two cannot disagree.
+const optimalExpense = ref<number | null>(null);
 const showInflationAdjusted = ref(true);
 const route = useRoute();
 const router = useRouter();
@@ -130,6 +135,8 @@ function onProfileUpdate(profile: FinancialProfile) {
   const plan = calculateFinancialPlanModular(profile, countryConfig.value);
   currentProfile.value = profile;
   projection.value = plan.projection;
+  const suggestion = optimizeExpenseToZeroNetWorth(profile, undefined, undefined, countryConfig.value);
+  optimalExpense.value = suggestion.feasible ? suggestion.optimalExpense : null;
 }
 
 // One action brings the projection heading and the summary below it into view, with focus following the heading.

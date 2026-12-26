@@ -38,9 +38,9 @@
           </svg>
         </div>
         <div class="summary-text">
-          <h3 class="summary-title">{{ $t('planner.end_assets') }}</h3>
-          <p class="summary-value">{{ fmt(endFinancialAssets) }}</p>
-          <p class="summary-subtitle">{{ $t('summary.retirement_at_age', { age: endAge }) }}</p>
+          <h3 class="summary-title">{{ $t('summary.optimal_expense') }}</h3>
+          <p class="summary-value">{{ optimalExpense === null ? '—' : fmt(optimalExpense) }}</p>
+          <p class="summary-subtitle">{{ $t(optimalExpense === null ? 'summary.optimal_unavailable' : 'summary.optimal_subtitle') }}</p>
         </div>
       </div>
     </div>
@@ -109,6 +109,8 @@ interface SummaryProps {
   currentAge: number;
   retirementAge: number;
   showInflationAdjusted: boolean;
+  /** Annual spending that reaches zero at the end of the plan; null when the optimizer found no feasible amount. */
+  optimalExpense: number | null;
   cpiGrowthRate: number;
   reverseMortgageEnabled?: boolean;
 }
@@ -119,11 +121,6 @@ const fmt = (value: number) => formatCurrency(value, localeStore.locale);
 const reverseMortgageEnabled = computed(() => props.reverseMortgageEnabled === true);
 
 const reverseMortgageAtEnd = computed(() => props.projection[props.projection.length - 1]);
-const endAge = computed(() => reverseMortgageAtEnd.value?.age);
-const endFinancialAssets = computed(() => {
-  const row = reverseMortgageAtEnd.value;
-  return props.showInflationAdjusted ? row?.inflationAdjustedSavings ?? row?.savings ?? 0 : row?.savings ?? 0;
-});
 const reverseMortgageDebt = computed(() => reverseMortgageAtEnd.value?.reverseMortgageCappedSettlementDebt ?? 0);
 const reverseMortgageHomeEquity = computed(() => reverseMortgageAtEnd.value?.reverseMortgageRemainingHomeEquity ?? 0);
 const reverseMortgageDrawdown = computed(() => {
@@ -290,6 +287,11 @@ const firstPensionAge = computed(() => {
   color: var(--text-muted);
   margin: 0;
   line-height: 1.3;
+}
+
+/* Korean subtitles should wrap between words rather than inside one. */
+:lang(ko) .summary-subtitle {
+  word-break: keep-all;
 }
 
 /* Tablet and small laptop - 3 columns */
