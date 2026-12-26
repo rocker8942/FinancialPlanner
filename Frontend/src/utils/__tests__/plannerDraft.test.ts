@@ -32,9 +32,13 @@ describe('planner drafts', () => {
     const event = { id: 'legacy', age: 45, type: 'expense', label: 'Past expense', amount: 400000 };
     expect(restorePlannerDraft({ currentAge: 46, savings: 400000, expenses: 28000, lifeEvents: [event] }))
       .toMatchObject({ currentAge: 46, savings: 400000, expenses: 28000, lifeEvents: [event] });
-    const retired = restorePlannerDraft({ currentAge: 70, retireAge: 65 })!;
+    const retired = restorePlannerDraft({
+      currentAge: 70, retireAge: 60, relationshipStatus: 'couple', partnerAge: 72, partnerRetireAge: 62
+    })!;
+    expect(retired).toMatchObject({ retireAge: 60, partnerRetireAge: 62 });
     expect(validatePlannerDraft({ ...retired, expenses: 28000 }, retired)).toEqual({});
-    expect(validatePlannerDraft({ ...retired, retireAge: 60 }, retired)).toEqual({ retireAge: 'retirement' });
+    expect(validatePlannerDraft({ ...retired, retireAge: 61, partnerRetireAge: 63 }, retired))
+      .toEqual({ retireAge: 'retirement', partnerRetireAge: 'partner_retirement' });
     expect(validatePlannerDraft(retired, { ...retired, retireAge: undefined })).toEqual({ retireAge: 'retirement' });
   });
 

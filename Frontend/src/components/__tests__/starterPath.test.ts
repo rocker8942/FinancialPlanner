@@ -2,8 +2,10 @@ import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/t
 import { createPinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import enAU from '../../locales/en-AU.json';
+import { formStorageService } from '../../services/formStorageService';
+import { setSecureItem } from '../../utils/encryption';
 import type { StarterStep } from '../../utils/starterGuide';
 import AssetInputFormRefactored from '../AssetInputFormRefactored.vue';
 
@@ -23,7 +25,7 @@ async function openForm(path = '/au/retirementplanner') {
   await router.isReady();
   return mount(AssetInputFormRefactored, {
     attachTo: document.body,
-    props: { sharedDraft: null, spendableIncome: 0 },
+    props: { spendableIncome: 0 },
     global: { plugins: [createPinia(), router, i18n] }
   });
 }
@@ -53,6 +55,14 @@ const sixInputs: [string, string][] = [
 ];
 
 describe('starter path reported by the planner form', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    formStorageService.clearStorage('au');
+    formStorageService.clearStorage('kr');
+  });
+
   it('reports nothing finished while the form still holds its defaults', async () => {
     const wrapper = await openForm();
     expect(progress(wrapper)).toEqual({ steps: { ages: false, balances: false, income: false }, complete: false });
@@ -99,12 +109,38 @@ describe('starter path reported by the planner form', () => {
     expect(progress(wrapper).complete).toBe(true);
   });
 
-  it('forgets entered inputs when the plan is restored from a share', async () => {
+  it('forgets entered inputs when switching to a saved plan for another locale', async () => {
+    setSecureItem('financialPlannerData_kr', { currentAge: 52 });
     const wrapper = await openForm();
     for (const [id, value] of sixInputs) await enter(wrapper, id, value);
-    await wrapper.setProps({ sharedDraft: { data: { currentAge: 52 } } });
+    await wrapper.vm.$router.push('/kr/retirementplanner');
     await flushPromises();
+    expect((wrapper.get('#currentAge').element as HTMLInputElement).value).toBe('52');
     expect(progress(wrapper).steps).toEqual({ ages: false, balances: false, income: false });
+  });
+
+  it('reports a failed encrypted save and retains the edit when switching locales', async () => {
+    vi.useFakeTimers();
+    setSecureItem('financialPlannerData_au', { currentAge: 40 });
+    const wrapper = await openForm();
+    const original = localStorage.getItem('financialPlannerData_au');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage is full', 'QuotaExceededError');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await enter(wrapper, 'currentAge', '45');
+    expect(wrapper.get('.privacy-notice').text()).toContain('Saving your changes');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(wrapper.get('.privacy-notice').attributes('role')).toBe('alert');
+    expect(wrapper.get('.privacy-notice').text()).toContain('could not be saved');
+    expect(localStorage.getItem('financialPlannerData_au')).toBe(original);
+
+    await wrapper.vm.$router.push('/kr/retirementplanner');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    await wrapper.vm.$router.push('/au/retirementplanner');
+    expect((wrapper.get('#currentAge').element as HTMLInputElement).value).toBe('45');
+    expect(wrapper.get('.privacy-notice').attributes('role')).toBe('alert');
   });
 
   it('counts the pension balance, not super, towards the Korean balances step', async () => {

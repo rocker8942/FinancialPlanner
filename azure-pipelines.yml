@@ -9,14 +9,14 @@ pr:
       - master
 
 variables:
-  nodeVersion: '20.x'
+  nodeVersion: '24.x'
 
 stages:
   - stage: CI
     displayName: 'Build Frontend'
     jobs:
       - job: Build
-        displayName: 'npm ci + build'
+        displayName: 'npm ci + tests + build'
         pool:
           vmImage: 'windows-latest'
         steps:
@@ -28,12 +28,27 @@ stages:
               versionSpec: $(nodeVersion)
 
           - script: npm ci
-            displayName: 'Install dependencies'
-            workingDirectory: Frontend
+            displayName: 'Install from the workspace lockfile'
 
-          - script: npm run build
+          - script: npm run test:run --workspace Frontend
+            displayName: 'Run frontend unit tests'
+
+          - script: npm run build --workspace Frontend
             displayName: 'Build (type-check + Vite)'
-            workingDirectory: Frontend
+
+          - powershell: |
+              $source = (Get-FileHash -LiteralPath 'Frontend/public/web.config').Hash
+              $packaged = (Get-FileHash -LiteralPath 'Frontend/dist/web.config').Hash
+              if ($source -ne $packaged) {
+                throw 'The packaged web.config differs from Frontend/public/web.config.'
+              }
+              if (-not (Test-Path -LiteralPath 'Frontend/dist/404.html' -PathType Leaf)) {
+                throw 'The custom 404 page is missing from the frontend artifact.'
+              }
+              if (Get-ChildItem -LiteralPath 'Frontend/dist' -Recurse -File -Filter '*.map') {
+                throw 'The frontend artifact contains source maps.'
+              }
+            displayName: 'Verify frontend hosting artifact'
 
           - publish: Frontend/dist
             artifact: frontend-dist
@@ -69,7 +84,7 @@ stages:
                         New-Item -ItemType Directory -Path $dest | Out-Null
                       }
 
-                      Write-Host "Copying from $src to $dest"
+                      Write-Host "Copying frontend artifact to IIS"
                       robocopy $src $dest /MIR /NJH /NJS /NFL /NDL
                       # robocopy exit codes 0-7 are success
                       if ($LASTEXITCODE -gt 7) {

@@ -9,7 +9,7 @@ import AssetInputFormRefactored from '../../components/AssetInputFormRefactored.
 import HomeView from '../HomeView.vue';
 
 const seenKey = 'financialPlannerStarterGuideSeen';
-const preview = '/retirementplanner?currentAge=45&retirementAge=65';
+const legacyLink = '/retirementplanner?currentAge=45&retirementAge=65#enc:old-link';
 const autosave = () => setSecureItem('financialPlannerData_au', { currentAge: 45 });
 
 enableAutoUnmount(afterEach);
@@ -27,10 +27,6 @@ async function openPlanner(path = '/retirementplanner') {
 
 const guide = (wrapper: VueWrapper) => wrapper.find('.starter-guide').exists();
 const resultsButton = (wrapper: VueWrapper) => wrapper.find('.mobile-results');
-const leavePreview = async (wrapper: VueWrapper) => {
-  wrapper.findComponent(AssetInputFormRefactored).vm.$emit('close-preview');
-  await flushPromises();
-};
 
 describe('starter guide on the planner', () => {
   beforeEach(() => localStorage.clear());
@@ -76,40 +72,18 @@ describe('starter guide on the planner', () => {
     expect(resultsButton(wrapper).exists()).toBe(true);
   });
 
-  it('preserves an unclaimed first visit when a shared-plan preview is restored', async () => {
-    const wrapper = await openPlanner(preview);
-    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
-    await flushPromises();
-    expect(guide(wrapper)).toBe(false);
-    expect(localStorage.getItem(seenKey)).toBeNull();
-
-    await leavePreview(wrapper);
+  it('treats a legacy plan link as an ordinary first visit', async () => {
+    const wrapper = await openPlanner(legacyLink);
     expect(guide(wrapper)).toBe(true);
-    expect(localStorage.getItem(seenKey)).toBe('1');
-  });
-
-  it('does not show the guide or spend the first visit on a shared-plan preview', async () => {
-    const wrapper = await openPlanner(preview);
-    expect(guide(wrapper)).toBe(false);
     expect(resultsButton(wrapper).exists()).toBe(true);
-    expect(localStorage.getItem(seenKey)).toBeNull();
-  });
-
-  it('shows the guide once a newcomer leaves a shared-plan preview, and not on a later visit', async () => {
-    const wrapper = await openPlanner(preview);
-    await leavePreview(wrapper);
-    expect(guide(wrapper)).toBe(true);
     expect(localStorage.getItem(seenKey)).toBe('1');
     wrapper.unmount();
     expect(guide(await openPlanner())).toBe(false);
   });
 
-  it('hides the guide during a preview opened in the first visit and restores it afterwards', async () => {
+  it('keeps the guide open after legacy query and fragment changes', async () => {
     const wrapper = await openPlanner();
-    await wrapper.vm.$router.push(preview);
-    await flushPromises();
-    expect(guide(wrapper)).toBe(false);
-    await leavePreview(wrapper);
+    await wrapper.vm.$router.push(legacyLink);
     expect(guide(wrapper)).toBe(true);
   });
 

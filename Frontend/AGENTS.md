@@ -40,7 +40,7 @@ tests/e2e/           # Playwright browser checks
 ## ANTI-PATTERNS
 
 - Keep `src/utils/calculations` as thin compatibility re-exports; importing from them must behave like importing `shared-calculations`.
-- Do not leak profile values or recognizable field names in share URLs.
+- Do not put financial data in URLs. The planner ignores query parameters and fragments; the share-link feature was removed.
 - Do not rely on `npm run lint` or `build:analyze`; lint is not configured and the analyzer plugin is disabled.
 
 ## COMMANDS

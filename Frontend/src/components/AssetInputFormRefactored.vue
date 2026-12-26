@@ -1,16 +1,9 @@
 <template>
   <form ref="formElement" class="asset-form" novalidate @submit.prevent>
-    <div v-if="source === 'shared'" class="plan-notice">
-      <p>{{ $t('planner.shared_preview') }}</p>
-      <button type="button" :disabled="draftBlocked" @click="replaceSavedPlan">{{ $t('planner.replace_saved') }}</button>
-      <button type="button" @click="emit('close-preview')">{{ $t('planner.leave_preview') }}</button>
-    </div>
-    <p v-if="loadNotice" class="plan-notice" role="status">{{ $t(loadNotice) }}</p>
-    <div v-if="savedPlanNeedsReplacement && source !== 'shared'" class="plan-notice">
+    <div v-if="savedPlanNeedsReplacement" class="plan-notice">
       <p role="status">{{ $t('planner.invalid_saved') }}</p>
       <button type="button" :disabled="draftBlocked" @click="replaceSavedPlan">{{ $t('planner.replace_saved') }}</button>
     </div>
-    <p v-if="saveFailed" class="plan-notice" role="status">{{ $t('planner.save_failed') }}</p>
 
     <!-- Personal Profile Section -->
     <FormSection 
@@ -133,27 +126,18 @@
     </FormSection>
 
     <!-- Privacy Notice -->
-    <div class="privacy-notice">
+    <div
+      class="privacy-notice"
+      :class="{ 'privacy-notice--unsaved': storageSaveStatus === 'failed' }"
+      :role="storageSaveStatus === 'failed' ? 'alert' : undefined"
+    >
       <svg class="privacy-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-9a2 2 0 00-2-2H6a2 2 0 00-2 2v9a2 2 0 002 2z"></path>
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 11V7a2 2 0 114 0v4"></path>
       </svg>
-      <span>{{ $t('form.privacy_notice') }}</span>
+      <span>{{ $t(storageNoticeKey) }}</span>
     </div>
 
-    <!-- Share Button -->
-    <div v-show="!starterStep" class="form-actions">
-      <button 
-        type="button" 
-        :class="['share-btn', { success: shareSuccess }]" 
-        @click="handleShare"
-        :disabled="draftBlocked"
-      >
-        <span class="material-icons share-icon">{{ shareSuccess ? 'check' : 'share' }}</span>
-        <span>{{ shareSuccess ? $t('form.share.success') : $t('form.share.button') }}</span>
-      </button>
-    </div>
-    <p v-if="shareFailed" class="plan-notice" role="status">{{ $t('planner.share_failed') }}</p>
   </form>
 </template>
 
@@ -177,9 +161,7 @@ import { getDefaultHousePurchasePlan, isPlannerFieldActive, plannerDraftKey, pre
 import { starterStepFields, starterStepProgress, type StarterProgress, type StarterStep } from '../utils/starterGuide';
 import { focusIntoView } from '../utils/viewport';
 
-// Props interface for URL parameters
 interface Props {
-  sharedDraft: { data: unknown } | null;
   spendableIncome: number;
   starterStep?: StarterStep | null;
   guidedSetup?: boolean;
@@ -188,22 +170,25 @@ interface Props {
 const props = defineProps<Props>();
 const emit = defineEmits<{
   'update': [profile: FinancialProfile];
-  'status': [status: { source: 'defaults' | 'saved' | 'shared' | 'edited'; blocked: boolean }];
-  'close-preview': [];
+  'status': [status: { source: 'defaults' | 'saved' | 'edited'; blocked: boolean }];
   'show-results': [];
   'starter-progress': [progress: { steps: StarterProgress; complete: boolean }];
 }>();
 const localeStore = useLocaleStore();
+const storageSaveStatus = computed(() => formStorageService.getSaveStatus(localeStore.locale));
+const storageNoticeKey = computed(() => {
+  if (storageSaveStatus.value === 'failed') return 'form.storage_save_failed_notice';
+  if (storageSaveStatus.value === 'saving') return 'form.storage_saving_notice';
+  return 'form.privacy_notice';
+});
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
 const fmt = (value: number) => formatCurrency(value, localeStore.locale);
 
 const defaults = formStorageService.getDefaultValues();
 const acceptedPlan = shallowRef(defaults);
-const source = ref<'defaults' | 'saved' | 'shared' | 'edited'>('defaults');
+const source = ref<'defaults' | 'saved' | 'edited'>('defaults');
 const startedFromDefaults = ref(true);
-const loadNotice = ref('');
 const savedPlanNeedsReplacement = ref(false);
-const saveFailed = ref(false);
 const draftVersion = ref(0);
 const advancedVersion = ref(0);
 const pending = ref(new Set<string>());
@@ -267,10 +252,6 @@ const advancedOptions = ref({
 const lifeEvents = ref<LifeEvent[]>([]);
 
 const housePurchasePlan = ref(getDefaultHousePurchasePlan());
-
-// Share functionality state
-const shareSuccess = ref(false);
-const shareFailed = ref(false);
 
 const currentDisposableIncome = computed(() => {
   const { mortgageBalance, savings, mortgageRate } = acceptedPlan.value;
@@ -403,12 +384,10 @@ const applySuggestion = () => {
 };
 
 const replaceSavedPlan = () => {
-  if (draftBlocked.value || (source.value !== 'shared' && !savedPlanNeedsReplacement.value)) return;
-  saveFailed.value = !formStorageService.saveToStorage(preparedDraft.value.data, localeStore.locale);
-  if (saveFailed.value) return;
+  if (draftBlocked.value || !savedPlanNeedsReplacement.value) return;
+  if (!formStorageService.saveToStorage(preparedDraft.value.data, localeStore.locale)) return;
   savedPlanNeedsReplacement.value = false;
-  if (source.value === 'shared') emit('close-preview');
-  else source.value = 'saved';
+  source.value = 'saved';
 };
 
 const populateFormsFromData = (data: StoredFinancialData) => {
@@ -457,19 +436,6 @@ const populateFormsFromData = (data: StoredFinancialData) => {
   housePurchasePlan.value = data.housePurchasePlan ? { ...data.housePurchasePlan } : getDefaultHousePurchasePlan();
 };
 
-// Share functionality
-const handleShare = async () => {
-  if (draftBlocked.value) return;
-  const success = await formStorageService.copyShareableUrl(preparedDraft.value.data, localeStore.locale);
-  shareFailed.value = !success;
-  shareSuccess.value = success;
-  if (success) {
-    setTimeout(() => {
-      shareSuccess.value = false;
-    }, 2000);
-  }
-};
-
 // Reset defaults handler
 const handleResetDefaults = () => {
   advancedVersion.value++;
@@ -488,37 +454,33 @@ const handleResetDefaults = () => {
 };
 
 let lastPublished: StoredFinancialData;
-watch([() => props.sharedDraft, () => localeStore.locale], ([shared]) => {
-  const preview = shared && restorePlannerDraft(shared.data);
-  const saved = formStorageService.readSavedDraft(localeStore.locale);
+let loadedLocale: typeof localeStore.locale;
+watch(() => localeStore.locale, locale => {
+  loadedLocale = locale;
+  const saved = formStorageService.readSavedDraft(locale);
   const restored = restorePlannerDraft(saved.data);
-  startedFromDefaults.value = !preview && !restored;
-  source.value = preview ? 'shared' : restored ? 'saved' : 'defaults';
-  loadNotice.value = shared && !preview ? 'planner.invalid_shared' : '';
+  startedFromDefaults.value = !restored;
+  source.value = restored ? 'saved' : 'defaults';
   savedPlanNeedsReplacement.value = saved.exists && !restored;
-  saveFailed.value = false;
-  shareFailed.value = false;
-  shareSuccess.value = false;
   pending.value.clear();
-  // The repopulated inputs came from defaults, storage or a share, not from the visitor.
+  // Loaded defaults and saved inputs do not count toward this visit's steps.
   entered.value = new Set();
   draftVersion.value++;
-  populateFormsFromData(preview || restored || defaults);
+  populateFormsFromData(restored ?? defaults);
   lastPublished = draftData.value;
   acceptedPlan.value = lastPublished;
   emit('update', toFinancialProfile(acceptedPlan.value));
 }, { immediate: true });
 
 watch([draftData, draftBlocked], ([data, blocked]) => {
-  if (blocked || lastPublished === data) return;
+  // The locale can change before its saved inputs replace the previous region's form.
+  if (localeStore.locale !== loadedLocale || blocked || lastPublished === data) return;
   lastPublished = data;
   acceptedPlan.value = preparedDraft.value.data;
   emit('update', toFinancialProfile(acceptedPlan.value));
-  if (source.value !== 'shared') {
-    source.value = 'edited';
-    if (!savedPlanNeedsReplacement.value) {
-      saveFailed.value = !formStorageService.saveToStorage(acceptedPlan.value, localeStore.locale);
-    }
+  source.value = 'edited';
+  if (!savedPlanNeedsReplacement.value) {
+    formStorageService.autoSave(acceptedPlan.value, loadedLocale);
   }
 });
 
@@ -560,6 +522,15 @@ watch([source, draftBlocked], ([planSource, blocked]) => {
   flex-shrink: 0;
 }
 
+.privacy-notice--unsaved {
+  border-color: #f59e0b;
+  color: var(--text-label);
+}
+
+.privacy-notice--unsaved .privacy-icon {
+  color: #f59e0b;
+}
+
 .auto-optimize-info {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -585,55 +556,6 @@ watch([source, draftBlocked], ([planSource, blocked]) => {
   margin: 0.25rem 0.25rem 0 0;
 }
 
-.form-actions {
-  display: flex;
-  justify-content: center;
-  margin-top: 1.5rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--border-color);
-}
-
-.share-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #14b8a6;
-  border: none;
-  color: white;
-  padding: 0.75rem 1.5rem;
-  border-radius: 0.375rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  font-size: 0.875rem;
-}
-
-.share-btn:hover {
-  background: #0d9488;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 8px rgba(20, 184, 166, 0.3);
-}
-
-.share-btn:active {
-  transform: translateY(0);
-}
-
-.share-btn:disabled {
-  background: #6b7280;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-.share-btn.success {
-  background: #10b981;
-}
-
-.share-icon {
-  width: 1rem;
-  height: 1rem;
-}
-
 @media (max-width: 640px) {
   .asset-form {
     width: calc(100% - 1rem);
@@ -644,11 +566,6 @@ watch([source, draftBlocked], ([planSource, blocked]) => {
   
   .privacy-notice {
     padding: 0.5rem;
-    font-size: 0.8rem;
-  }
-  
-  .share-btn {
-    padding: 0.625rem 1.25rem;
     font-size: 0.8rem;
   }
 }

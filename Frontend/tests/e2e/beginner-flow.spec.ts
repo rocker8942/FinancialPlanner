@@ -34,23 +34,21 @@ async function seedSavedPlan(page: Page, plan: object) {
   }, plan);
 }
 
-async function encryptedShare(page: Page, plan: object) {
-  return page.evaluate(async profile => {
-    const modulePath = '/src/utils/encryption.ts';
-    const { generateSecureShareableUrl } = await import(modulePath);
-    return generateSecureShareableUrl(profile, location.origin + location.pathname);
-  }, plan);
-}
-
-const savedCiphertext = (page: Page) => page.evaluate(() => localStorage.getItem('financialPlannerData_au'));
+const savedCiphertext = (page: Page, locale = 'au') =>
+  page.evaluate(region => localStorage.getItem(`financialPlannerData_${region}`), locale);
 const staleNotice = (page: Page) => page.getByText(/Showing your last valid projection/);
+
+async function waitForAutosave(page: Page, locale = 'au') {
+  const savedNotice = locale === 'kr' ? '브라우저에만 암호화되어 저장됩니다' : 'Your data is encrypted and stored locally';
+  await expect(page.locator('.privacy-notice')).toContainText(savedNotice);
+  await expect.poll(() => savedCiphertext(page, locale)).toMatch(/^encrypted:/);
+}
 
 for (const mobile of [false, true]) {
   test.describe(mobile ? 'touch viewport' : 'desktop viewport', () => {
     test.use({
       viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-      hasTouch: mobile,
-      permissions: ['clipboard-read', 'clipboard-write']
+      hasTouch: mobile
     });
 
     test('keeps a valid projection and saved draft through incomplete and invalid edits', async ({ page }) => {
@@ -59,6 +57,7 @@ for (const mobile of [false, true]) {
       await openSection(page, 'Income and Expenses');
       await enter(page, 'salary', '$90,000');
       await enter(page, 'expenses', '42000');
+      await waitForAutosave(page);
       const retirement = summary(page, 'Wealth at Retirement');
       const previous = await retirement.locator('.summary-value').innerText();
       expect(previous).not.toBe('$0');
@@ -86,35 +85,35 @@ for (const mobile of [false, true]) {
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#salary')).toHaveValue('$90,000');
       await enter(page, 'salary', '$90,000.25');
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#salary')).toHaveValue('$90,000.25');
     });
 
-    test('previews direct and same-document shares until explicitly replaced', async ({ page, context }) => {
+    test('ignores old plan URLs and preserves the encrypted local draft', async ({ page, browser }) => {
+      const oldLink = `${planner}?currentAge=45#enc:old-link`;
       await page.goto(planner);
-      await enter(page, 'currentAge', '45');
-      await page.getByRole('button', { name: /share/i }).click();
-      await expect(page.getByText(/Link copied/i)).toBeVisible();
-      const sharedUrl = await page.evaluate(() => navigator.clipboard.readText());
-      expect(sharedUrl).toContain('/retirementplanner#enc:');
       await enter(page, 'currentAge', '52');
-      await page.evaluate(hash => { window.location.hash = hash; }, new URL(sharedUrl).hash);
-      await expect(page.locator('#currentAge')).toHaveValue('45');
-      await expect(page.getByText(/Shared plan preview\. Your saved plan/)).toBeVisible();
-      await enter(page, 'currentAge', '46');
-      await page.getByRole('button', { name: 'Return to my plan' }).click();
+      await waitForAutosave(page);
+      const saved = await savedCiphertext(page);
+      await expect(page.getByRole('button', { name: /share plan/i })).toHaveCount(0);
+      await page.evaluate(() => { window.location.hash = 'enc:old-link'; });
       await expect(page.locator('#currentAge')).toHaveValue('52');
+      await page.goto(oldLink);
+      await expect(page.locator('#currentAge')).toHaveValue('52');
+      await expect(page.getByText(/Shared plan preview/)).toHaveCount(0);
+      expect(await savedCiphertext(page)).toBe(saved);
 
-      const fresh = await context.newPage();
-      await fresh.goto(sharedUrl);
-      await expect(fresh.locator('#currentAge')).toHaveValue('45');
-      await page.reload();
-      await expect(page.locator('#currentAge')).toHaveValue('52');
-      await fresh.getByRole('button', { name: 'Replace saved plan' }).click();
-      await expect(fresh).toHaveURL(/\/retirementplanner$/);
-      await page.reload();
-      await expect(page.locator('#currentAge')).toHaveValue('45');
+      const fresh = await browser.newPage();
+      try {
+        await fresh.goto(oldLink);
+        await expect(fresh.locator('#currentAge')).toHaveValue('30');
+        await expect(fresh.getByRole('heading', { name: 'Start with three inputs' })).toBeVisible();
+        expect(await savedCiphertext(fresh)).toBeNull();
+      } finally {
+        await fresh.close();
+      }
     });
 
     test('reports the applied suggestion and preserves spending across toggles', async ({ page }) => {
@@ -148,6 +147,7 @@ for (const mobile of [false, true]) {
       await expect(page.getByText(/found no spending amount that meets the cash-flow limit/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Apply suggested spending' })).toHaveCount(0);
       await expect(page.locator('#expenses')).toHaveValue('$28,000');
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#expenses')).toHaveValue('$28,000');
@@ -181,6 +181,7 @@ for (const mobile of [false, true]) {
       await expect(page.getByRole('heading', { name: 'Projection results' })).toBeFocused();
       await expect(page.locator('.chart-container canvas')).toBeVisible();
       await expect(page.locator('.data-table tbody tr').filter({ has: page.getByRole('cell', { name: '46', exact: true }) })).toContainText('$70,000');
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#expenses')).toHaveValue('$70,000');
@@ -224,25 +225,6 @@ for (const mobile of [false, true]) {
       await plannerReady();
       await expect(guide).toHaveCount(0);
       await expect(page.locator('#currentAge')).toHaveValue('46');
-
-      await resetToNewcomer();
-      await page.goto(await encryptedShare(page, { currentAge: 45 }));
-      await expect(page.getByText(/Shared plan preview/)).toBeVisible();
-      await expect(guide).toHaveCount(0);
-      expect(await seen()).toBeNull();
-      await page.goto(planner);
-      await expect(guide).toBeVisible();
-
-      await resetToNewcomer();
-      await page.goto(`${planner}?currentAge=45&retirementAge=65`);
-      await expect(page.getByRole('button', { name: 'Return to my plan' })).toBeVisible();
-      await expect(guide).toHaveCount(0);
-      expect(await seen()).toBeNull();
-      await page.getByRole('button', { name: 'Return to my plan' }).click();
-      await expect(guide).toBeVisible();
-      await page.reload();
-      await plannerReady();
-      await expect(guide).toHaveCount(0);
     });
 
     test('compares a pinned plan at a common age in today’s money', async ({ page }) => {
@@ -340,7 +322,7 @@ for (const mobile of [false, true]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(mobile ? 390 : 1440);
     });
 
-    test('restores a legacy profile and rejects invalid saved data and links', async ({ page }) => {
+    test('restores a legacy profile and protects invalid saved data until explicitly replaced', async ({ page }) => {
       await page.goto(planner);
       const legacy = {
         currentAge: 46, retireAge: 66, expenses: 28000, savings: 400000,
@@ -355,6 +337,7 @@ for (const mobile of [false, true]) {
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#expenses')).toHaveValue('$28,000');
       await enter(page, 'salary', '90000');
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#expenses')).toHaveValue('$28,000');
@@ -363,19 +346,6 @@ for (const mobile of [false, true]) {
       await expect(page.locator('#savings')).toHaveValue('$400,000');
       await openSection(page, 'Life Events');
       await expect(page.locator('#event-age-past')).toHaveValue('45');
-      const stored = await savedCiphertext(page);
-      await page.goto(`${planner}?currentAge=46&retirementAge=17`);
-      await expect(page.getByText('This link could not load a valid plan.', { exact: false })).toBeVisible();
-      await expect(page.locator('#retireAge')).toHaveValue('66');
-      await page.goto(`${planner}#enc:invalid`);
-      await expect(page.locator('#retireAge')).toHaveValue('66');
-      await expect(page.getByText('This link could not load a valid plan.', { exact: false })).toBeVisible();
-      expect(await savedCiphertext(page)).toBe(stored);
-      await page.goto(`${planner}?currentAge=45&retirementAge=65`);
-      await expect(page.getByRole('button', { name: 'Return to my plan' })).toBeVisible();
-      await expect(page.locator('#currentAge')).toHaveValue('45');
-      await page.getByRole('button', { name: 'Return to my plan' }).click();
-      await expect(page.locator('#currentAge')).toHaveValue('46');
 
       const invalidSaved = await seedSavedPlan(page, { ...legacy, lifeEvents: [null] });
       await page.goto(planner);
@@ -390,30 +360,24 @@ for (const mobile of [false, true]) {
       await page.reload();
       await expect(page.locator('#currentAge')).toHaveValue('47');
 
-      const retired = { ...legacy, currentAge: 70, retireAge: 65 };
+      const retired = { ...legacy, currentAge: 70, retireAge: 60 };
       await seedSavedPlan(page, retired);
       await page.reload();
       await expect(page.locator('#currentAge')).toHaveValue('70');
-      await expect(page.locator('#retireAge')).toHaveValue('65');
+      await expect(page.locator('#retireAge')).toHaveValue('60');
       await openSection(page, 'Income and Expenses');
       await enter(page, 'expenses', '29000');
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Income and Expenses');
       await expect(page.locator('#expenses')).toHaveValue('$29,000');
-      await page.goto(`${planner}?currentAge=70&retirementAge=65`);
-      await expect(page.getByText(/Shared plan preview/)).toBeVisible();
-      await page.goto(await encryptedShare(page, retired));
-      await expect(page.getByText(/Shared plan preview/)).toBeVisible();
-      await page.getByRole('button', { name: 'Replace saved plan' }).click();
-      await expect(page).toHaveURL(/\/retirementplanner$/);
-      await page.reload();
       await expect(page.locator('#currentAge')).toHaveValue('70');
-      await expect(page.locator('#retireAge')).toHaveValue('65');
+      await expect(page.locator('#retireAge')).toHaveValue('60');
       await openSection(page, 'Life Events');
       await expect(page.locator('#event-age-past')).toHaveValue('45');
     });
 
-    test('skips invalid inactive inputs for autosave and shared replacement and validates reactivation', async ({ page }) => {
+    test('skips invalid inactive inputs for autosave and validates reactivation', async ({ page }) => {
       await page.goto(planner);
       await openSection(page, 'House Purchase Plan');
       const house = page.locator('.house-purchase-form input[type=checkbox]');
@@ -436,6 +400,7 @@ for (const mobile of [false, true]) {
       await openSection(page, 'Personal Profile');
       await page.getByRole('radio', { name: 'Single', exact: true }).check();
       await expect(staleNotice(page)).toHaveCount(0);
+      await waitForAutosave(page);
       await page.reload();
       await expect(page.getByRole('radio', { name: 'Single', exact: true })).toBeChecked();
       await page.getByRole('radio', { name: 'Couple', exact: true }).check();
@@ -446,29 +411,26 @@ for (const mobile of [false, true]) {
       await house.check();
       await expect(page.locator('#purchasePrice')).toHaveValue('$400,000');
       await house.uncheck();
+      await waitForAutosave(page);
 
-      const stored = await savedCiphertext(page);
-      await page.goto(await encryptedShare(page, {
+      const stored = await seedSavedPlan(page, {
         currentAge: 62, isHomeowner: true, primaryHomeValue: 700000, partnerSalary: null,
         housePurchasePlan: { enabled: false, purchaseAge: 65, purchasePrice: null, downPaymentPercent: 20 },
         reverseMortgagePlan: { enabled: true, productType: 'heas', governmentFortnightlyPayment: 250 }
-      }));
-      await expect(page.getByText(/Shared plan preview/)).toBeVisible();
+      });
+      await page.reload();
       await openSection(page, 'Assets');
       await page.locator('details.reverse-mortgage-section > summary').click();
       const product = page.locator('details.reverse-mortgage-section select');
       await enter(page, 'reverseMortgageGovernmentFortnightlyPayment', '250x');
-      const replace = page.getByRole('button', { name: 'Replace saved plan' });
-      await expect(replace).toBeDisabled();
+      await expect(staleNotice(page)).toBeVisible();
+      expect(await savedCiphertext(page)).toBe(stored);
       await product.selectOption('private');
       await expect(staleNotice(page)).toHaveCount(0);
-      await expect(replace).toBeEnabled();
-      expect(await savedCiphertext(page)).toBe(stored);
       await product.selectOption('heas');
       await expect(page.locator('#reverseMortgageGovernmentFortnightlyPayment-error')).toBeVisible();
       await product.selectOption('private');
-      await replace.click();
-      await expect(page).toHaveURL(/\/retirementplanner$/);
+      await waitForAutosave(page);
       await page.reload();
       await expect(page.locator('#currentAge')).toHaveValue('62');
       await openSection(page, 'Assets');
@@ -478,7 +440,7 @@ for (const mobile of [false, true]) {
       await expect(page.locator('#reverseMortgageGovernmentFortnightlyPayment')).toHaveValue('$250');
     });
 
-    test('can correct the start age when switching from Private to HEAS in a saved or shared plan', async ({ page }) => {
+    test('can correct the start age when switching from Private to HEAS in a saved plan', async ({ page }) => {
       await page.goto(planner);
       await enter(page, 'currentAge', '62');
       await page.getByRole('checkbox', { name: 'I own my home' }).check();
@@ -494,6 +456,7 @@ for (const mobile of [false, true]) {
       await page.getByRole('checkbox', { name: 'Enable reverse mortgage' }).check();
       await enter(page, 'reverseMortgageStartAge', '65');
       await expect(staleNotice(page)).toHaveCount(0);
+      await waitForAutosave(page);
       const privateSaved = await savedCiphertext(page);
       await product.selectOption('heas');
       await expect(age).toHaveValue('65');
@@ -502,36 +465,18 @@ for (const mobile of [false, true]) {
       await enter(page, 'reverseMortgageStartAge', '67');
       await enter(page, 'reverseMortgageGovernmentFortnightlyPayment', '250');
       await expect(staleNotice(page)).toHaveCount(0);
+      await waitForAutosave(page);
       await page.reload();
       await openReverseMortgage();
       await expect(product).toHaveValue('heas');
       await expect(age).toHaveValue('67');
       await expect(page.locator('#reverseMortgageGovernmentFortnightlyPayment')).toHaveValue('$250');
-
-      const heasSaved = await savedCiphertext(page);
-      await page.goto(await encryptedShare(page, {
-        currentAge: 62, isHomeowner: true, primaryHomeValue: 700000,
-        reverseMortgagePlan: { enabled: true, productType: 'private', startAge: 65 }
-      }));
-      await page.reload();
-      await openReverseMortgage();
-      await product.selectOption('heas');
-      const replace = page.getByRole('button', { name: 'Replace saved plan' });
-      await expect(replace).toBeDisabled();
-      await expect(page.locator('#reverseMortgageStartAge-error')).toBeVisible();
-      await enter(page, 'reverseMortgageStartAge', '68');
-      await expect(replace).toBeEnabled();
-      expect(await savedCiphertext(page)).toBe(heasSaved);
-      await replace.click();
-      await expect(page).toHaveURL(/\/retirementplanner$/);
-      await page.reload();
-      await openReverseMortgage();
-      await expect(product).toHaveValue('heas');
-      await expect(age).toHaveValue('68');
     });
 
     test('excludes a retained partner salary while Single and reuses it when Couple is restored', async ({ page }) => {
-      await page.goto(`${planner}?partnerSalary=51000`);
+      await page.goto(planner);
+      await seedSavedPlan(page, { relationshipStatus: 'couple', partnerSalary: 51000 });
+      await page.reload();
       const coupleRadio = page.getByRole('radio', { name: 'Couple', exact: true });
       const singleRadio = page.getByRole('radio', { name: 'Single', exact: true });
       const income = page.locator('.income-summary .value');
@@ -552,9 +497,7 @@ for (const mobile of [false, true]) {
       await expect(warning).toContainText('$28,000');
       await expect(suggestion).not.toHaveText(coupleSuggestion);
       const singleSuggestion = await suggestion.innerText();
-      await page.getByRole('button', { name: 'Replace saved plan' }).click();
-
-      await expect(page).toHaveURL(/\/retirementplanner$/);
+      await waitForAutosave(page);
       await page.reload();
       await expect(singleRadio).toBeChecked();
       await openSection(page, 'Income and Expenses');
@@ -567,6 +510,7 @@ for (const mobile of [false, true]) {
       await expect(income).toHaveText('$39,713');
       await expect(warning).toHaveCount(0);
       await expect(suggestion).toHaveText(coupleSuggestion);
+      await waitForAutosave(page);
       await page.reload();
       await expect(coupleRadio).toBeChecked();
       await openSection(page, 'Income and Expenses');
@@ -605,6 +549,7 @@ for (const mobile of [false, true]) {
       await addedField.fill('33');
       await addedField.press('Enter');
       await expect(staleNotice(page)).toHaveCount(0);
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Life Events');
       await expect(addedField).toHaveValue('33');
@@ -633,7 +578,7 @@ for (const mobile of [false, true]) {
       await expect(shortfall.getByRole('cell').last()).toContainText('Age 32');
     });
 
-    test('runs the Korean flow and keeps shared links on the Korean route', async ({ page }) => {
+    test('runs the Korean flow and restores the Korean encrypted draft', async ({ page }) => {
       await page.goto('/kr');
       await page.locator('.hero').getByRole('button', { name: 'Open the retirement simulator' }).click();
       await expect(page.getByRole('heading', { name: '세 가지부터 입력하세요' })).toBeVisible();
@@ -647,11 +592,11 @@ for (const mobile of [false, true]) {
       await openComparison(page, '계획 비교');
       await page.getByRole('button', { name: '기준 계획 고정' }).click();
       await expect(page.getByRole('row', { name: /65세 총 순자산/ })).toBeVisible();
-      await page.locator('.share-btn').click();
-      const sharedUrl = await page.evaluate(() => navigator.clipboard.readText());
-      expect(sharedUrl).toContain('/kr/retirementplanner#enc:');
-      await page.goto(sharedUrl);
-      await expect(page.getByRole('button', { name: '저장된 계획 교체' })).toBeVisible();
+      await expect(page.locator('.share-btn')).toHaveCount(0);
+      await waitForAutosave(page, 'kr');
+      expect(await savedCiphertext(page, 'au')).toBeNull();
+      await page.reload();
+      await expect(page).toHaveURL(/\/kr\/retirementplanner$/);
       await openSection(page, '자산');
       await expect(page.locator('#krPensionBalance')).toHaveValue('₩50,000,000');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(mobile ? 390 : 1440);
@@ -667,6 +612,7 @@ for (const mobile of [false, true]) {
       await page.getByRole('checkbox', { name: 'Enable reverse mortgage' }).check();
       await enter(page, 'reverseMortgageInitialDrawdown', '40000');
       await expect(page.locator('.reverse-mortgage-card')).toContainText('$40,000');
+      await waitForAutosave(page);
       await page.reload();
       await expect(page.locator('.reverse-mortgage-card')).toContainText('$40,000');
 
@@ -685,6 +631,7 @@ for (const mobile of [false, true]) {
       await expect(eventAmount).toHaveAttribute('aria-invalid', 'true');
       await eventAmount.fill('1,200');
       await eventAmount.press('Enter');
+      await waitForAutosave(page);
       await page.reload();
       await openSection(page, 'Life Events');
       await expect(eventAmount).toHaveValue('$1,200');

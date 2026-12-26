@@ -65,7 +65,12 @@ export function restorePlannerDraft(value: unknown): StoredFinancialData | null 
   if (isPlanObject(value.reverseMortgagePlan)) {
     merged.reverseMortgagePlan = { ...getDefaultReverseMortgagePlan(), ...value.reverseMortgagePlan };
   }
-  const { data, errors } = preparePlannerDraft(merged, defaults);
+  // A saved retirement age may be in the past. New edits still validate against the restored age.
+  const { data, errors } = preparePlannerDraft(merged, defaults, {
+    retireAge: merged.retireAge,
+    partnerRetireAge: merged.partnerRetireAge,
+    lifeEvents: Array.isArray(merged.lifeEvents) ? merged.lifeEvents.filter(isPlanObject) : undefined
+  });
   return Object.keys(errors).length ? null : data;
 }
 

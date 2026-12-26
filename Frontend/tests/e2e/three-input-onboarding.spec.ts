@@ -163,13 +163,8 @@ for (const mobile of [false, true]) {
       await shot(page, testInfo, '03-first-projection.png');
     });
 
-    test('keeps returning visitors, saved plans and encrypted shared previews on the full planner', async ({ page, browser }) => {
-      await page.addInitScript(() => {
-        // Capture the generated link without interacting with the machine clipboard.
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (url: string) => {
-          Object.assign(window, { starterTestShare: url });
-        } } });
-      });
+    test('keeps returning visitors on the full planner and ignores old share links', async ({ page, browser }) => {
+      const oldLink = planner + '?currentAge=52&retireAge=66#enc:old-link';
       await page.goto(planner);
       await expect(guide(page)).toBeVisible();
       await page.reload();
@@ -181,39 +176,29 @@ for (const mobile of [false, true]) {
       await expect(field(page, 'currentAge')).toHaveValue('45');
       await expect(guide(page)).toHaveCount(0);
       const localPlan = await page.evaluate(key => localStorage.getItem(key), savedKey);
-      await page.getByRole('button', { name: /Share Plan/ }).click();
-      const sharedUrl = await page.evaluate(() =>
-        (window as unknown as { starterTestShare: string }).starterTestShare);
-      expect(new URL(sharedUrl).search).toBe('');
-      expect(new URL(sharedUrl).hash).toMatch(/^#enc:/);
-      expect(sharedUrl).not.toMatch(/currentAge|retireAge|salary|expenses/);
+      await expect(button(page, 'Share Plan')).toHaveCount(0);
 
       const fresh = await browser.newPage({ viewport: page.viewportSize(), hasTouch: mobile });
       try {
         await fresh.route('https://www.googletagmanager.com/gtag/js?**', route => route.fulfill({ body: '' }));
-        await fresh.goto(sharedUrl);
-        await expect(fresh.getByText(/Shared plan preview/)).toBeVisible();
-        await expect(guide(fresh)).toHaveCount(0);
-        await expect(field(fresh, 'currentAge')).toHaveValue('45');
+        await fresh.goto(oldLink);
+        await expect(guide(fresh)).toBeVisible();
+        await expect(field(fresh, 'currentAge')).toHaveValue('30');
         await expect(compare(fresh)).toHaveAttribute('aria-expanded', 'false');
-        expect(await fresh.evaluate(keys => keys.map(key => localStorage.getItem(key)), [seenKey, savedKey])).toEqual([null, null]);
+        expect(await fresh.evaluate(keys => keys.map(key => localStorage.getItem(key)), [seenKey, savedKey])).toEqual(['1', null]);
         if (mobile) {
           await activate(button(fresh, 'View projection results'), mobile);
           await expectLanding(fresh, results(fresh));
         }
-        await button(fresh, 'Return to my plan').click();
-        await expect(guide(fresh)).toBeVisible();
       } finally {
         await fresh.close();
       }
 
-      await page.goto(sharedUrl);
-      await expect(page.getByText(/Shared plan preview/)).toBeVisible();
-      await expect(guide(page)).toHaveCount(0);
-      expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBe(localPlan);
-      await button(page, 'Return to my plan').click();
+      await page.goto(oldLink);
+      await expect(page.getByText(/Shared plan preview/)).toHaveCount(0);
       await expect(field(page, 'currentAge')).toHaveValue('45');
       await expect(guide(page)).toHaveCount(0);
+      expect(await page.evaluate(key => localStorage.getItem(key), savedKey)).toBe(localPlan);
     });
   });
 }
@@ -336,22 +321,26 @@ test.describe('Guided age acceptance on touch screens', () => {
   }
 
   test('preserves and accepts a historical retirement age after restoring a saved plan', async ({ page }) => {
-    await page.goto(planner + '?currentAge=72&retireAge=65');
-    await expect(page.getByText(/Shared plan preview/)).toBeVisible();
-    await button(page, 'Replace saved plan').tap();
-    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), savedKey)).toMatch(/^encrypted:/);
-    await expect(page.getByText(/Shared plan preview/)).toHaveCount(0);
+    await page.goto(planner);
+    const original = await page.evaluate(async key => {
+      const modulePath = '/src/utils/encryption.ts';
+      const { setSecureItem } = await import(modulePath);
+      setSecureItem(key, { currentAge: 72, retireAge: 60 });
+      return localStorage.getItem(key);
+    }, savedKey);
+    expect(original).toMatch(/^encrypted:/);
     await page.reload();
     await expect(guide(page)).toHaveCount(0);
     await expect(field(page, 'currentAge')).toHaveValue('72');
-    await expect(field(page, 'retireAge')).toHaveValue('65');
+    await expect(field(page, 'retireAge')).toHaveValue('60');
     await expect(field(page, 'retireAge')).toHaveAttribute('aria-invalid', 'false');
     await enter(page, 'currentAge', '73');
     await expect(field(page, 'retireAge')).toHaveAttribute('aria-invalid', 'false');
     await expect(page.getByText(/Showing your last valid projection/)).toHaveCount(0);
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), savedKey)).not.toBe(original);
     await page.reload();
     await expect(field(page, 'currentAge')).toHaveValue('73');
-    await expect(field(page, 'retireAge')).toHaveValue('65');
+    await expect(field(page, 'retireAge')).toHaveValue('60');
   });
 });
 

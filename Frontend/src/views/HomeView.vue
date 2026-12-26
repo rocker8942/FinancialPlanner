@@ -29,13 +29,11 @@
         </div>
         <AssetInputFormRefactored
           ref="plannerForm"
-          :shared-draft="sharedDraft"
           :spendable-income="projection[0]?.spendableIncome ?? 0"
           :starter-step="activeStarterStep"
           :guided-setup="showStarterGuide && hasStarted"
           @update="onProfileUpdate"
           @status="status = $event"
-          @close-preview="closePreview"
           @show-results="showResults"
           @starter-progress="starterProgress = $event"
         >
@@ -66,7 +64,6 @@
         <h2 ref="resultsHeading" class="results-heading" tabindex="-1">{{ t('planner.results') }}</h2>
         <p v-if="status.blocked" class="results-notice" role="status">{{ t('planner.stale') }}</p>
         <p v-else-if="status.source === 'defaults'" class="results-notice" role="status">{{ t('planner.default_estimate') }}</p>
-        <p v-else-if="status.source === 'shared'" class="results-notice">{{ t('planner.shared_results') }}</p>
         <SummaryCards
           v-if="projection.length > 0"
           :projection="projection"
@@ -99,8 +96,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 const { t } = useI18n();
 import NetWealthChart from '../components/NetWealthChart.vue';
@@ -111,19 +107,15 @@ import { calculateFinancialPlanModular, auCountryConfig, krCountryConfig } from 
 import { useLocaleStore } from '../store/locale';
 import type { FinancialProfile } from '../utils/financialPlan';
 import type { YearlyWealth } from '../utils/models/FinancialTypes';
-import { parseSecureUrlFragment } from '../utils/encryption';
-import { parsePlannerNumber } from '../utils/plannerDraft';
 import { claimStarterGuideVisit, starterSteps, type StarterProgress } from '../utils/starterGuide';
 import { focusIntoView } from '../utils/viewport';
 
 const projection = ref<YearlyWealth[]>([]);
 const currentProfile = ref<FinancialProfile | null>(null);
 const showInflationAdjusted = ref(true);
-const route = useRoute();
-const router = useRouter();
 const localeStore = useLocaleStore();
 const countryConfig = computed(() => localeStore.locale === 'kr' ? krCountryConfig : auCountryConfig);
-const status = ref<{ source: 'defaults' | 'saved' | 'shared' | 'edited'; blocked: boolean }>({ source: 'defaults', blocked: false });
+const status = ref<{ source: 'defaults' | 'saved' | 'edited'; blocked: boolean }>({ source: 'defaults', blocked: false });
 const resultsHeading = ref<HTMLElement | null>(null);
 
 function onProfileUpdate(profile: FinancialProfile) {
@@ -137,44 +129,7 @@ function showResults() {
   if (resultsHeading.value) focusIntoView(resultsHeading.value);
 }
 
-const fragment = ref(window.location.hash);
-const syncFragment = () => { fragment.value = window.location.hash; };
-onMounted(() => window.addEventListener('hashchange', syncFragment));
-onUnmounted(() => window.removeEventListener('hashchange', syncFragment));
-watch(() => route.fullPath, syncFragment);
-
-const legacyFields = {
-  currentAge: 'currentAge', retirementAge: 'retireAge', retireAge: 'retireAge',
-  super: 'superannuationBalance', income: 'salary', expense: 'expenses', investmentProperty: 'propertyAssets',
-  partnerAge: 'partnerAge', partnerRetirementAge: 'partnerRetireAge', partnerRetireAge: 'partnerRetireAge',
-  savings: 'savings', mortgage: 'mortgageBalance', partnerSalary: 'partnerSalary', deathAge: 'deathAge',
-  propertyGrowthRate: 'propertyGrowthRate', savingsGrowthRate: 'savingsGrowthRate',
-  mortgageRate: 'mortgageRate', superannuationRate: 'superannuationRate',
-  cpiGrowthRate: 'cpiGrowthRate', propertyRentalYield: 'propertyRentalYield'
-} as const;
-const sharedDraft = computed(() => {
-  if (fragment.value.startsWith('#enc:')) return { data: parseSecureUrlFragment<unknown>(fragment.value.slice(1)) };
-  const data: Record<string, number | string> = {};
-  for (const [queryKey, field] of Object.entries(legacyFields)) {
-    if (!(queryKey in route.query)) continue;
-    const input = route.query[queryKey];
-    const kind = /Rate$|Yield$/.test(field) ? 'percentage' : 'number';
-    data[field] = typeof input === 'string' ? parsePlannerNumber(input, kind) : NaN;
-  }
-  if (['partnerAge', 'partnerRetireAge', 'partnerSalary'].some(key => key in data)) data.relationshipStatus = 'couple';
-  return Object.keys(data).length ? { data } : null;
-});
-
-// The starter guide belongs to a newcomer's first ordinary planner visit in this browser.
-// A shared-plan preview neither shows it nor spends that visit.
-const firstPlannerVisit = ref(false);
-let firstVisitResolved = false;
-watch(sharedDraft, shared => {
-  if (shared || firstVisitResolved) return;
-  firstVisitResolved = true;
-  firstPlannerVisit.value = claimStarterGuideVisit();
-}, { immediate: true });
-const showStarterGuide = computed(() => firstPlannerVisit.value && !sharedDraft.value);
+const showStarterGuide = ref(claimStarterGuideVisit());
 
 const plannerForm = ref<InstanceType<typeof AssetInputFormRefactored> | null>(null);
 const starterProgress = ref<{ steps: StarterProgress; complete: boolean }>({
@@ -252,24 +207,20 @@ async function continueStarterPath(event: MouseEvent) {
     action.focus({ preventScroll: true });
     return;
   }
-  firstPlannerVisit.value = false;
+  showStarterGuide.value = false;
   await nextTick();
   showResults();
 }
 
 function dismissRestoredGuide(event: PageTransitionEvent) {
-  if (event.persisted) firstPlannerVisit.value = false;
+  if (event.persisted) {
+    showStarterGuide.value = false;
+  }
 }
 
 onMounted(() => window.addEventListener('pageshow', dismissRestoredGuide));
 onUnmounted(() => window.removeEventListener('pageshow', dismissRestoredGuide));
 
-async function closePreview() {
-  const query = { ...route.query };
-  for (const key of Object.keys(legacyFields)) delete query[key];
-  await router.replace({ path: route.path, query, hash: '', force: true });
-  syncFragment();
-}
 </script>
 
 <style scoped>

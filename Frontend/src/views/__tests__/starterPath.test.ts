@@ -4,6 +4,7 @@ import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import enAU from '../../locales/en-AU.json';
+import { formStorageService } from '../../services/formStorageService';
 import HomeView from '../HomeView.vue';
 
 const seenKey = 'financialPlannerStarterGuideSeen';
@@ -53,7 +54,10 @@ describe('three-input path on the planner', () => {
     localStorage.clear();
     scrollIntoView.mockClear();
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    formStorageService.cancelAutoSave();
+    vi.unstubAllGlobals();
+  });
 
   it('offers one start action and opens only the age fields', async () => {
     const wrapper = await openPlanner();
