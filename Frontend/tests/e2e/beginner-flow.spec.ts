@@ -128,8 +128,13 @@ for (const mobile of [false, true]) {
       const money = residual.match(/\$[\d,]+/)?.[0];
       expect(money).toBeTruthy();
       await expect(page.locator('#expenses')).toHaveValue('$0');
+      // The summary card and the suggestion come from the same optimizer, so they name the same amount.
+      const suggested = (await page.locator('.auto-optimize-info strong').innerText()).match(/\$[\d,]+/)![0];
+      await expect(summary(page, 'Optimal Expense').locator('.summary-value')).toHaveText(suggested);
       await page.getByRole('button', { name: 'Apply suggested spending' }).click();
-      await expect(summary(page, 'End-of-plan net financial assets')).toContainText(money!);
+      await expect(summary(page, 'Optimal Expense').locator('.summary-value')).toHaveText(suggested);
+      // The plan now ends at the balance the suggestion projected.
+      await expect(page.locator('table.data-table tbody tr').last()).toContainText(money!);
       await enter(page, 'salary', '90000');
       await enter(page, 'expenses', '42000');
       await toggle.click();
