@@ -287,7 +287,7 @@
     "retirement_wealth": "은퇴 시 자산",
     "retirement_at_age": "{age}세 기준",
     "optimal_expense": "최적 지출",
-    "optimal_subtitle": "종료 시 0에 도달하는 연간 금액",
+    "optimal_subtitle": "추천 연간 지출",
     "optimal_unavailable": "실현 가능한 연간 지출 없음",
     "pension": "연금",
     "pension_from_age": "{age}세부터 연간"

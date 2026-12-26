@@ -9,6 +9,7 @@ import HomeView from '../HomeView.vue';
 import AssetInputFormRefactored from '../../components/AssetInputFormRefactored.vue';
 import { optimizeExpenseToZeroNetWorth } from '../../utils/calculations/expenseOptimizer';
 import { auCountryConfig, krCountryConfig } from '../../utils/calculations/financialPlanOrchestrator';
+import { formatCurrency } from '../../utils/formatters';
 import type { FinancialProfile } from '../../utils/financialPlan';
 
 enableAutoUnmount(afterEach);
@@ -19,7 +20,7 @@ const summaryStub = defineComponent({
   setup: props => () => h('p', { class: 'optimal-expense' }, props.optimalExpense === null ? 'none' : String(props.optimalExpense))
 });
 
-async function openPlanner(path = '/retirementplanner') {
+async function openPlanner(path = '/retirementplanner', stubCards = true) {
   localStorage.clear();
   const router = createRouter({
     history: createMemoryHistory(),
@@ -34,7 +35,7 @@ async function openPlanner(path = '/retirementplanner') {
   return mount(HomeView, {
     global: {
       plugins: [createPinia(), router, i18n],
-      stubs: { NetWealthChart: true, PlanComparison: true, SummaryCards: summaryStub }
+      stubs: { NetWealthChart: true, PlanComparison: true, SummaryCards: stubCards ? summaryStub : false }
     }
   });
 }
@@ -106,5 +107,24 @@ describe('optimal expense card wiring', () => {
 
     expect(await publish(wrapper, profile)).not.toBe('none');
     expect(await publish(wrapper, infeasible)).toBe('none');
+  });
+
+  // With no income, the optimizer is limited by cash flow before retirement: it suggests a token amount
+  // and the plan still ends with a large balance. The card must not describe that amount as reaching zero.
+  it('describes the default plan as a suggestion rather than as reaching zero', async () => {
+    const wrapper = await openPlanner('/retirementplanner', false);
+    const [[defaultPlan]] = wrapper.findComponent(AssetInputFormRefactored).emitted('update') as [[FinancialProfile]];
+    const suggestion = optimizeExpenseToZeroNetWorth(defaultPlan, undefined, undefined, auCountryConfig);
+    expect(suggestion.feasible).toBe(true);
+    expect(suggestion.optimalExpense).toBe(16);
+    expect(suggestion.limitingFactor).toBe('working-cash-flow');
+    const years = defaultPlan.deathAge - defaultPlan.currentAge;
+    const realBalance = suggestion.finalWealth / (1 + defaultPlan.cpiGrowthRate) ** years;
+    expect(Math.round(realBalance)).toBe(390540);
+
+    const optimal = wrapper.findAll('.summary-card').find(item => item.get('h3').text() === 'Optimal Expense')!;
+    expect(optimal.get('.summary-value').text()).toBe(formatCurrency(suggestion.optimalExpense, 'au'));
+    expect(optimal.get('.summary-subtitle').text()).toBe('Suggested annual spending');
+    expect(optimal.text()).not.toMatch(/zero/i);
   });
 });

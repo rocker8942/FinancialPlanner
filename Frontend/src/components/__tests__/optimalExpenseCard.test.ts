@@ -79,14 +79,24 @@ function card(wrapper: VueWrapper, title: string) {
 }
 
 describe('optimal expense summary card', () => {
-  it('shows the annual amount that reaches zero at the end of the plan', async () => {
+  it('shows the suggested annual spending', async () => {
     const wrapper = await mountCards(58234);
 
     const optimal = card(wrapper, 'Optimal Expense');
     expect(optimal.get('.summary-value').text()).toBe('$58,234');
-    expect(optimal.get('.summary-subtitle').text()).toBe('Annual to reach zero at end');
+    expect(optimal.get('.summary-subtitle').text()).toBe('Suggested annual spending');
     expect(wrapper.text()).not.toContain('End-of-plan net financial assets');
     expect(wrapper.findAll('.summary-card')).toHaveLength(4);
+  });
+
+  // The optimizer only returns spending that passes the cash-flow test before retirement, so its amount
+  // can leave a large balance at the end of the plan. The card must never promise that it reaches zero.
+  it.each([16, 58234])('never claims that %s reaches zero at the end of the plan', async amount => {
+    const wrapper = await mountCards(amount);
+
+    const optimal = card(wrapper, 'Optimal Expense');
+    expect(optimal.get('.summary-subtitle').text()).toBe('Suggested annual spending');
+    expect(optimal.text()).not.toMatch(/zero/i);
   });
 
   it('shows no amount when the optimizer found no feasible spending', async () => {
@@ -102,7 +112,8 @@ describe('optimal expense summary card', () => {
 
     const optimal = card(wrapper, '최적 지출');
     expect(optimal.get('.summary-value').text()).toBe(formatCurrency(58234000, 'kr'));
-    expect(optimal.get('.summary-subtitle').text()).toBe('종료 시 0에 도달하는 연간 금액');
+    expect(optimal.get('.summary-subtitle').text()).toBe('추천 연간 지출');
+    expect(optimal.text()).not.toContain('0에 도달');
     expect(wrapper.text()).not.toContain('계획 종료 시 순금융자산');
   });
 

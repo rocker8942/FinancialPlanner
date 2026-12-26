@@ -295,7 +295,7 @@
     "retirement_wealth": "Wealth at Retirement",
     "retirement_at_age": "At age {age}",
     "optimal_expense": "Optimal Expense",
-    "optimal_subtitle": "Annual to reach zero at end",
+    "optimal_subtitle": "Suggested annual spending",
     "optimal_unavailable": "No feasible annual spending",
     "pension": "Age Pension",
     "pension_from_age": "Annual from age {age}"

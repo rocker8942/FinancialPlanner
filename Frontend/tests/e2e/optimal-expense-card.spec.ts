@@ -1,14 +1,17 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
-// The Optimal Expense card takes the end-of-plan card's place again. Its amount is the
-// spending suggestion's amount: both come from the optimizer run on the published plan.
+// The Optimal Expense card takes the end-of-plan card's place again. Its amount is the spending
+// suggestion's amount: both come from the optimizer run on the published plan. The optimizer only
+// promises spending that passes the cash-flow test before retirement, so the card calls the amount a
+// suggestion and never says that it reaches zero.
 const planner = { au: '/retirementplanner', kr: '/kr/retirementplanner' } as const;
 type Locale = keyof typeof planner;
 
 const copy = {
   au: {
     title: 'Optimal Expense',
-    subtitle: 'Annual to reach zero at end',
+    subtitle: 'Suggested annual spending',
+    zeroClaim: /reach zero|zero at end/i,
     unavailable: 'No feasible annual spending',
     income: 'Income and Expenses',
     assets: 'Assets',
@@ -22,7 +25,8 @@ const copy = {
   },
   kr: {
     title: '최적 지출',
-    subtitle: '종료 시 0에 도달하는 연간 금액',
+    subtitle: '추천 연간 지출',
+    zeroClaim: /0에 도달/,
     unavailable: '실현 가능한 연간 지출 없음',
     income: '소득 및 지출',
     assets: '자산',
@@ -81,6 +85,7 @@ for (const locale of ['au', 'kr'] as const) {
         const optimal = card(page, words.title);
         await expect(optimal.locator('h3')).toHaveText(words.title);
         await expect(subtitle(optimal)).toHaveText(words.subtitle);
+        await expect(optimal).not.toContainText(words.zeroClaim);
         await expect(value(optimal)).toHaveText(words.amount);
 
         await openSection(page, words.income);
@@ -99,6 +104,26 @@ for (const locale of ['au', 'kr'] as const) {
         expect(digits(await field(page, 'expenses').inputValue())).toBe(digits(suggested));
         await expect(page.getByRole('button', { name: words.inPlan })).toBeDisabled();
         await expect(value(optimal)).toHaveText(suggested);
+      });
+
+      test('describes the default plan as a suggestion, not as reaching zero', async ({ page }, testInfo) => {
+        await page.goto(planner[locale]);
+        const optimal = card(page, words.title);
+        await openSection(page, words.income);
+        await page.getByRole('button', { name: words.toggle }).click();
+        const panel = page.locator('.auto-optimize-info');
+        const suggested = (await panel.locator('strong').innerText()).match(words.amount)![0];
+        await expect(value(optimal)).toHaveText(suggested);
+        if (locale === 'au') {
+          // With no income the optimizer is limited by cash flow before retirement. It suggests a token
+          // amount and the plan still ends with a large balance, so the card must not promise zero.
+          await expect(value(optimal)).toHaveText('$16');
+          await expect(panel).toContainText('$390,540');
+          await expect(panel).toContainText(/limited by cash flow before retirement/);
+        }
+        await shot(page, optimal, testInfo, 'default-plan.png');
+        await expect(optimal).not.toContainText(words.zeroClaim);
+        await expect(subtitle(optimal)).toHaveText(words.subtitle);
       });
 
       test('shows no amount when no spending meets the cash-flow limit', async ({ page }, testInfo) => {
