@@ -1,4 +1,5 @@
 using FinancialPlanner.Backend.Data;
+using FinancialPlanner.Backend.Feedback;
 using FinancialPlanner.Backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -66,7 +67,16 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
+var feedbackEnabled = builder.Configuration.GetValue<bool>("Feedback:Enabled");
+if (feedbackEnabled) builder.AddFeedback();
+
 var app = builder.Build();
+
+if (feedbackEnabled)
+{
+    if (builder.Configuration.GetValue<bool>("Feedback:UseLoopbackForwardedFor")) app.UseForwardedHeaders();
+    app.Use(FeedbackEndpoints.ApplyPrivacyHeaders);
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -80,6 +90,13 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+if (feedbackEnabled)
+{
+    app.UseRouting();
+    app.UseRateLimiter();
+    app.MapFeedback();
+}
 
 app.UseAuthentication();
 app.UseAuthorization();
