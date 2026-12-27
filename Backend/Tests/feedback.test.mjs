@@ -315,6 +315,30 @@ test('Production starts and keeps feedback and legacy routes available without f
   assertUnavailable(await openInbox());
 });
 
+test('Production without enabled loopback forwarding starts and limits by the direct peer', async () => {
+  const settings = { ...baseEnv, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production' };
+  for (const value of [undefined, 'false', 'yes']) {
+    await stopApp();
+    await startApp(value === undefined ? settings : { ...settings, Feedback__UseLoopbackForwardedFor: value });
+    const payload = { submissionId: randomUUID(), message: 'Direct-peer limit during setup' };
+    for (let client = 1; client <= 8; client++) {
+      assertUnavailable(await submit(payload, origin, `192.0.2.${client}`));
+    }
+    const throttled = await submit(payload, origin, '192.0.2.9');
+    assert.equal(throttled.status, 429);
+    assert.equal(throttled.headers['cache-control'], 'no-store');
+    assert.equal(throttled.headers['referrer-policy'], 'no-referrer');
+    assertUnavailable(await http(inbox));
+
+    for (const path of ['/api/financialplan', '/api/financialprofile']) {
+      const legacy = await http(path);
+      assert.equal(legacy.status, 401);
+      assert.match(legacy.headers['www-authenticate'], /^Bearer/);
+      assert.equal(legacy.headers['referrer-policy'], undefined);
+    }
+  }
+});
+
 test('message-only feedback is saved with the origin and private SQL configured and an incomplete relay stays idle', async () => {
   await stopApp();
   const settings = {
