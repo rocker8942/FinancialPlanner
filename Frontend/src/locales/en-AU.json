@@ -131,10 +131,23 @@
     "home": "Home",
     "planner": "Retirement Planner",
     "mcp": "MCP",
-    "feedback": "Have questions or feedback?",
-    "submit_issue": "Submit an issue",
     "login": "Login",
     "register": "Register"
+  },
+  "feedback": {
+    "open": "Have questions or feedback?",
+    "title": "Send feedback",
+    "privacy": "Only the site owner can read what you send. Please leave out balances, account details and other sensitive information.",
+    "message": "Message (required)",
+    "email": "Email for a reply (optional)",
+    "send": "Send feedback",
+    "retry": "Retry sending",
+    "sending": "Sending your feedback…",
+    "saved": "Your feedback was saved. Thank you.",
+    "message_error": "Enter a message of up to 2,000 characters.",
+    "email_error": "Enter a valid email address or leave it blank.",
+    "failed": "We couldn’t confirm that your feedback was saved. Your text is still here. Please retry.",
+    "limit": "Too many requests. Your text is still here. Please wait a few minutes and retry."
   },
   "home": {
     "title": "Retirement Planner"

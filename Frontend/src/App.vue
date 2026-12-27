@@ -82,14 +82,7 @@
 
       <!-- Footer -->
       <footer :class="['border-t py-4 px-4 md:px-8 max-w-full overflow-hidden', isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-slate-200']">
-        <div class="flex justify-center">
-          <p :class="['text-sm text-center', isDark ? 'text-gray-400' : 'text-slate-500']">
-            {{ $t('nav.feedback') }}
-            <a href="https://github.com/rocker8942/FinancialPlanner/issues" class="text-teal-500 hover:text-teal-600 underline ml-1">
-              {{ $t('nav.submit_issue') }}
-            </a>
-          </p>
-        </div>
+        <FeedbackForm :dark="isDark" />
       </footer>
     </div>
 
@@ -150,6 +143,7 @@ import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useTheme } from './composables/useTheme';
+import FeedbackForm from './components/FeedbackForm.vue';
 
 const { isDark, toggleTheme } = useTheme();
 const { locale } = useI18n();

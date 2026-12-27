@@ -1,0 +1,239 @@
+// Exercises the deployed entry point, SQL Server migration, and a loopback SMTP sink.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { request } from 'node:https';
+import { createServer } from 'node:net';
+import { after, before, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+const backend = fileURLToPath(new URL('../', import.meta.url));
+const database = `FinancialPlannerFeedbackTest_${randomUUID().replaceAll('-', '')}`;
+const origin = 'https://planner.example.test';
+const ownerPassword = randomBytes(32).toString('base64url');
+const owner = `Basic ${Buffer.from(`owner:${ownerPassword}`).toString('base64')}`;
+const env = {
+  ...process.env,
+  ASPNETCORE_ENVIRONMENT: 'Development',
+  DOTNET_ENVIRONMENT: 'Development',
+  ConnectionStrings__Feedback: `Server=(localdb)\\MSSQLLocalDB;Database=${database};Integrated Security=true;TrustServerCertificate=true`,
+  Feedback__Enabled: 'true',
+  Feedback__PublicOrigin: origin,
+  Feedback__OwnerPassword: ownerPassword,
+  Feedback__UseLoopbackForwardedFor: 'true',
+  Feedback__Smtp__Host: '127.0.0.1',
+  Feedback__Smtp__From: 'planner-from@example.test',
+  Feedback__Smtp__Recipient: 'planner-owner@example.test',
+  Feedback__Smtp__StartTls: 'false',
+  Feedback__Smtp__Username: '',
+  Feedback__Smtp__Password: '',
+  'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information',
+};
+const inbox = '/api/feedback/owner/inbox';
+const messages = [];
+const recipients = [];
+const connections = new Set();
+let attempted = 0;
+let app;
+let baseUrl;
+let appOutput = '';
+let migrationAttempted = false;
+
+const smtp = createServer(socket => {
+  connections.add(socket);
+  socket.once('close', () => connections.delete(socket));
+  socket.on('error', () => socket.destroy());
+  let buffer = '';
+  let data = null;
+  socket.setEncoding('utf8');
+  socket.write('220 local feedback test sink\r\n');
+  socket.on('data', chunk => {
+    buffer += chunk;
+    while (buffer.includes('\r\n')) {
+      const end = buffer.indexOf('\r\n');
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      if (data !== null) {
+        if (line === '.') {
+          attempted++;
+          if (attempted === 1) socket.write('451 synthetic temporary mail failure\r\n');
+          else {
+            messages.push(data.join('\r\n'));
+            socket.write('250 stored in local sink\r\n');
+          }
+          data = null;
+        } else data.push(line);
+      } else if (/^(EHLO|HELO) /i.test(line)) socket.write('250 local test sink\r\n');
+      else if (/^MAIL FROM:/i.test(line)) socket.write('250 ok\r\n');
+      else if (/^RCPT TO:/i.test(line)) {
+        recipients.push(line);
+        socket.write('250 ok\r\n');
+      } else if (line === 'DATA') {
+        data = [];
+        socket.write('354 end with a dot\r\n');
+      } else if (line === 'QUIT') socket.end('221 bye\r\n');
+      else socket.write('250 ok\r\n');
+    }
+  });
+});
+
+async function startApp() {
+  app = spawn('dotnet', ['bin/Debug/net8.0/FinancialPlanner.Backend.dll', '--urls', 'https://127.0.0.1:0'], { cwd: backend, env });
+  baseUrl = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Backend did not listen in time.')), 30000);
+    app.stdout.on('data', chunk => {
+      appOutput += chunk.toString();
+      const url = /Now listening on: (https:\/\/127\.0\.0\.1:\d+)/.exec(chunk.toString())?.[1];
+      if (url) {
+        clearTimeout(timer);
+        resolve(url);
+      }
+    });
+    app.stderr.on('data', chunk => { appOutput += chunk.toString(); });
+    app.once('error', error => { clearTimeout(timer); reject(error); });
+    app.once('exit', code => { clearTimeout(timer); reject(new Error(`Backend exited with code ${code}.\n${appOutput}`)); });
+  });
+}
+
+async function stopApp() {
+  if (!app || app.exitCode !== null || app.signalCode !== null) return;
+  const exit = once(app, 'exit');
+  app.kill();
+  await exit;
+}
+
+function http(path, { method = 'GET', body, headers } = {}) {
+  return new Promise((resolve, reject) => {
+    // The test process connects only to the Kestrel loopback listener it just created.
+    const req = request(baseUrl + path, { method, headers, rejectUnauthorized: false }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('error', reject);
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
+    });
+    req.setTimeout(10000, () => req.destroy(new Error('HTTP test request timed out.')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function submit(payload, suppliedOrigin = origin, clientIp = '192.0.2.1') {
+  return http('/api/feedback', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: { 'Content-Type': 'application/json', Origin: suppliedOrigin, 'X-Feedback-Client-IP': clientIp },
+  });
+}
+
+function openInbox(authorization = owner) {
+  return http(inbox, { headers: { Authorization: authorization } });
+}
+
+async function waitForInbox(predicate, timeoutMs, intervalMs) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const result = await openInbox();
+    if (predicate(result)) return result;
+    await delay(intervalMs);
+  } while (Date.now() < deadline);
+  assert.fail(`Inbox did not reach the expected state.\n${appOutput}`);
+}
+
+before(async () => {
+  assert.equal(process.platform, 'win32', 'The feedback integration suite requires SQL Server LocalDB on Windows.');
+  const listening = once(smtp, 'listening');
+  smtp.listen(0, '127.0.0.1');
+  await listening;
+  env.Feedback__Smtp__Port = String(smtp.address().port);
+  execFileSync('dotnet', ['build', 'FinancialPlanner.Backend.csproj', '--nologo', '-v:q'], { cwd: backend, stdio: 'inherit', env });
+  migrationAttempted = true;
+  execFileSync('dotnet', ['ef', 'database', 'update', '--context', 'FeedbackDbContext', '--no-build'], { cwd: backend, stdio: 'inherit', env });
+  await startApp();
+});
+
+after(async () => {
+  await stopApp();
+  for (const socket of connections) socket.destroy();
+  if (smtp.listening) await new Promise(resolve => smtp.close(resolve));
+  if (migrationAttempted) {
+    execFileSync('dotnet', ['ef', 'database', 'drop', '--context', 'FeedbackDbContext', '--no-build', '--force'], {
+      cwd: backend, stdio: 'inherit', env,
+    });
+  }
+});
+
+test('concurrent retries save once, inbox is private, and mail recovers after restart', { timeout: 125000 }, async () => {
+  const payload = { submissionId: randomUUID(), message: 'Private feedback <script>example</script>', replyEmail: 'visitor@example.test' };
+  const responses = await Promise.all(Array.from({ length: 4 }, () => submit(payload)));
+  assert.deepEqual(responses.map(res => res.status), [204, 204, 204, 204]);
+  assert.ok(responses.every(res => res.headers['cache-control'] === 'no-store' && res.body === ''));
+  assert.equal((await submit({ ...payload, message: 'Different payload' })).status, 409);
+  assert.equal((await http('/api/feedback')).status, 405);
+
+  const anonymous = await http(inbox);
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.headers['www-authenticate'], /^Basic /);
+  assert.equal(anonymous.headers['cache-control'], 'no-store');
+  assert.doesNotMatch(anonymous.body, /Private feedback|visitor@example\.test/);
+  assert.equal((await openInbox('Basic ' + Buffer.from('other:' + ownerPassword).toString('base64'))).status, 401);
+  assert.equal((await openInbox('Bearer public-account-token')).status, 401);
+
+  const retained = await waitForInbox(res => res.status === 200 && res.body.includes('Pending retry'), 22000, 2000);
+  assert.equal(retained.headers['cache-control'], 'no-store');
+  assert.equal(retained.headers['referrer-policy'], 'no-referrer');
+  assert.equal(retained.body.match(/Private feedback/g)?.length, 1);
+  assert.match(retained.body, /Private feedback &lt;script&gt;example&lt;\/script&gt;/);
+  assert.match(retained.body, /visitor@example\.test/);
+  assert.match(retained.body, /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/);
+  assert.equal(messages.length, 0);
+
+  await stopApp();
+  await startApp();
+  assert.equal((await submit(payload)).status, 204);
+  const recovered = await waitForInbox(res => res.status === 200 && res.body.includes('Sent to relay'), 88000, 4000);
+  assert.equal(recovered.body.match(/Private feedback/g)?.length, 1);
+  assert.equal(attempted, 2);
+  assert.equal(messages.length, 1);
+  assert.ok(recipients.every(line => /<planner-owner@example\.test>/i.test(line)));
+  const decodedMail = messages[0].replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  assert.match(decodedMail, /New FinancialPlanner feedback/);
+  assert.match(decodedMail, /https:\/\/planner\.example\.test\/api\/feedback\/owner\/inbox/);
+  assert.doesNotMatch(decodedMail, /Private feedback|visitor@example\.test/);
+  assert.doesNotMatch(appOutput, /Private feedback|visitor@example\.test/);
+});
+
+test('input limits, origin checks and per-client throttling fail without echoing input', async () => {
+  await stopApp();
+  await startApp();
+  const input = { submissionId: randomUUID(), message: ' ', replyEmail: null };
+  const post = (overrides) => submit({ ...input, ...overrides });
+  assert.equal((await post({})).status, 400);
+  assert.equal((await post({ message: 'x'.repeat(2001) })).status, 400);
+  assert.equal((await post({ message: 'Valid text', replyEmail: 'a'.repeat(250) + '@example.test' })).status, 400);
+  assert.equal((await post({ message: 'Valid text', replyEmail: 'not-an-email' })).status, 400);
+  const unknown = await post({ message: 'Valid text', savings: 'never_echo_this_plan_value' });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.body, '');
+  assert.equal((await post({ message: 'x'.repeat(17000) })).status, 413);
+  assert.equal((await submit({ ...input, message: 'Cross-origin text' }, 'https://different.example.test')).status, 403);
+  const accepted = await post({ message: '한'.repeat(2000) });
+  assert.equal(accepted.status, 204);
+  const throttled = await post({ message: 'Extra attempt' });
+  assert.equal(throttled.status, 429);
+  assert.equal(throttled.headers['cache-control'], 'no-store');
+  assert.equal(throttled.body, '');
+  const html = (await openInbox()).body;
+  assert.doesNotMatch(html, /Cross-origin text|never_echo_this_plan_value|Extra attempt/);
+  assert.doesNotMatch(appOutput, /never_echo_this_plan_value/);
+
+  // Requests above one client's allowance do not drain the shared budget.
+  for (let count = 0; count < 120; count++) {
+    assert.equal((await post({})).status, 429);
+  }
+  for (let count = 0; count < 112; count++) {
+    assert.equal((await submit(input, origin, `192.0.2.${count + 2}`)).status, 400);
+  }
+  assert.equal((await submit(input, origin, '192.0.2.114')).status, 429);
+});
