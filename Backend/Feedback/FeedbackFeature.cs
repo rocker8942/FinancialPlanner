@@ -1,13 +1,32 @@
 using System.Net;
 using System.Net.Mail;
 using System.Threading.RateLimiting;
+using FinancialPlanner.Backend.Data;
+using FinancialPlanner.Backend.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace FinancialPlanner.Backend.Feedback;
 
-internal sealed record FeedbackSettings(string? PublicOrigin, byte[]? OwnerCredential, bool StorageConfigured, FeedbackSmtpSettings? Smtp);
+public sealed class FeedbackSettings
+{
+    internal FeedbackSettings(string? publicOrigin, byte[]? ownerCredential, bool storageConfigured, FeedbackSmtpSettings? smtp)
+    {
+        PublicOrigin = publicOrigin;
+        OwnerCredential = ownerCredential;
+        StorageConfigured = storageConfigured;
+        Smtp = smtp;
+    }
+
+    internal string? PublicOrigin { get; }
+    internal byte[]? OwnerCredential { get; }
+    internal bool StorageConfigured { get; }
+    internal FeedbackSmtpSettings? Smtp { get; }
+}
 
 internal sealed class FeedbackSmtpSettings
 {
@@ -30,9 +49,33 @@ internal sealed class FeedbackSmtpSettings
 internal static class FeedbackFeature
 {
     internal const string PublicPath = "/api/feedback";
-    internal const string InboxPath = PublicPath + "/owner/inbox";
+    internal const string InboxRoute = "owner/inbox";
+    internal const string InboxPath = PublicPath + "/" + InboxRoute;
     internal const string SubmissionLimit = "feedback-submission";
     internal const string InboxLimit = "feedback-inbox";
+    internal const string PrivateDatabase = "feedback";
+
+    internal static Task ApplyPrivacyHeaders(HttpContext context, RequestDelegate next)
+    {
+        if (context.Request.Path.StartsWithSegments(PublicPath))
+        {
+            var headers = context.Response.Headers;
+            headers.CacheControl = "no-store";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers["X-Content-Type-Options"] = "nosniff";
+            headers["X-Robots-Tag"] = "noindex, nofollow";
+            headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        }
+        return next(context);
+    }
+
+    internal static Task WriteUnavailableAsync(HttpResponse response)
+    {
+        response.Headers.RetryAfter = "30";
+        response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        response.ContentType = "text/plain; charset=utf-8";
+        return response.WriteAsync("Feedback is temporarily unavailable. Please try again later.");
+    }
 
     internal static void AddFeedback(this WebApplicationBuilder builder, bool useLoopbackForwardedFor)
     {
@@ -42,15 +85,19 @@ internal static class FeedbackFeature
         var password = config["Feedback:OwnerPassword"];
         var credential = password is { Length: 43 } && password.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
             ? FeedbackOwnerAuthentication.EncodeCredential(password) : null;
-        var connection = FeedbackDbContext.ReadConnectionString(config.GetConnectionString("Feedback"));
-        var smtp = connection is not null && origin is not null && credential is not null
+        var storageConfigured = HasSqlTarget(config.GetConnectionString("DefaultConnection"));
+        var smtp = storageConfigured && origin is not null && credential is not null
             ? ReadSmtpSettings(config.GetSection("Feedback:Smtp"), development) : null;
 
-        builder.Services.AddSingleton(new FeedbackSettings(origin, credential, connection is not null, smtp));
+        builder.Services.AddSingleton(new FeedbackSettings(origin, credential, storageConfigured, smtp));
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddDbContext<FeedbackDbContext>(options =>
+        builder.Services.AddKeyedScoped<AppDbContext>(PrivateDatabase, (services, _) =>
         {
-            if (connection is not null) FeedbackDbContext.Configure(options, connection);
+            // Reuse the app model and connection. Feedback reports failures without provider details or row values.
+            var options = new DbContextOptionsBuilder<AppDbContext>(services.GetRequiredService<DbContextOptions<AppDbContext>>());
+            options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.CommandError,
+                CoreEventId.SaveChangesFailed, CoreEventId.QueryIterationFailed));
+            return new AppDbContext(options.Options);
         });
         builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, FeedbackOwnerAuthentication>(FeedbackOwnerAuthentication.SchemeName, _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(FeedbackOwnerAuthentication.SchemeName, policy => policy
@@ -84,6 +131,20 @@ internal static class FeedbackFeature
             builder.Services.AddSingleton<IFeedbackMailer, FeedbackSmtpMailer>();
             builder.Services.AddScoped<FeedbackNotificationDelivery>();
             builder.Services.AddHostedService<FeedbackNotificationWorker>();
+        }
+    }
+
+    private static bool HasSqlTarget(string? connection)
+    {
+        if (string.IsNullOrWhiteSpace(connection)) return false;
+        try
+        {
+            var sql = new SqlConnectionStringBuilder(connection);
+            return !string.IsNullOrWhiteSpace(sql.DataSource) && !string.IsNullOrWhiteSpace(sql.InitialCatalog);
+        }
+        catch (Exception error) when (error is ArgumentException or FormatException)
+        {
+            return false;
         }
     }
 

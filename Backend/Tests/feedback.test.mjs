@@ -1,8 +1,9 @@
 // Exercises the deployed entry point, SQL Server migration, and a loopback SMTP sink.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { createServer } from 'node:net';
 import { after, before, test } from 'node:test';
@@ -11,18 +12,20 @@ import { fileURLToPath } from 'node:url';
 
 const backend = fileURLToPath(new URL('../', import.meta.url));
 const database = `FinancialPlannerFeedbackTest_${randomUUID().replaceAll('-', '')}`;
+const previousAppMigration = '20250719120847_AddSuperannuationFields';
 const origin = 'https://planner.example.test';
 const ownerPassword = randomBytes(32).toString('base64url');
 const owner = `Basic ${Buffer.from(`owner:${ownerPassword}`).toString('base64')}`;
 const baseEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(feedback(__|:)|connectionstrings(__|:)feedback$)/i.test(key))),
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(feedback(__|:)|connectionstrings(__|:)(defaultconnection|feedback)$)/i.test(key))),
   ASPNETCORE_ENVIRONMENT: 'Development',
   DOTNET_ENVIRONMENT: 'Development',
+  ConnectionStrings__DefaultConnection: '',
   'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information',
 };
 const env = {
   ...baseEnv,
-  ConnectionStrings__Feedback: `Server=(localdb)\\MSSQLLocalDB;Database=${database};Integrated Security=true;TrustServerCertificate=true`,
+  ConnectionStrings__DefaultConnection: `Server=(localdb)\\MSSQLLocalDB;Database=${database};Integrated Security=true;TrustServerCertificate=true`,
   Feedback__PublicOrigin: origin,
   Feedback__OwnerPassword: ownerPassword,
   Feedback__UseLoopbackForwardedFor: 'true',
@@ -38,6 +41,7 @@ const messages = [];
 const recipients = [];
 const connections = new Set();
 let attempted = 0;
+let rejectNextMessage = false;
 let app;
 let baseUrl;
 let appOutput = '';
@@ -60,8 +64,10 @@ const smtp = createServer(socket => {
       if (data !== null) {
         if (line === '.') {
           attempted++;
-          if (attempted === 1) socket.write('451 synthetic temporary mail failure\r\n');
-          else {
+          if (rejectNextMessage) {
+            rejectNextMessage = false;
+            socket.write('451 synthetic temporary mail failure\r\n');
+          } else {
             messages.push(data.join('\r\n'));
             socket.write('250 stored in local sink\r\n');
           }
@@ -129,6 +135,10 @@ function submit(payload, suppliedOrigin = origin, clientIp = '192.0.2.1') {
   });
 }
 
+function postJson(path, payload) {
+  return http(path, { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
+}
+
 function openInbox(authorization = owner) {
   return http(inbox, { headers: { Authorization: authorization } });
 }
@@ -142,9 +152,17 @@ function assertUnavailable(reply) {
 }
 
 function runDatabaseCommand(settings, action, ...args) {
-  execFileSync('dotnet', ['ef', 'database', action, '--context', 'FeedbackDbContext', '--no-build', ...args], {
+  execFileSync('dotnet', ['ef', 'database', action, '--context', 'AppDbContext', '--no-build', ...args], {
     cwd: backend, stdio: 'inherit', env: settings,
   });
+}
+
+function querySql(catalog, statement) {
+  const result = spawnSync('sqlcmd', ['-S', '(localdb)\\MSSQLLocalDB', '-d', catalog, '-E', '-C', '-b', '-h', '-1', '-W'],
+    { input: `SET NOCOUNT ON;\n${statement}\nGO\n`, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  return result.stdout.trim();
 }
 
 async function waitForInbox(predicate, timeoutMs, intervalMs) {
@@ -177,6 +195,7 @@ after(async () => {
 });
 
 test('concurrent retries save once, inbox is private, and mail recovers after restart', { timeout: 125000 }, async () => {
+  rejectNextMessage = true;
   const payload = { submissionId: randomUUID(), message: 'Private feedback <script>example</script>', replyEmail: 'visitor@example.test' };
   const responses = await Promise.all(Array.from({ length: 4 }, () => submit(payload)));
   assert.deepEqual(responses.map(res => res.status), [204, 204, 204, 204]);
@@ -257,7 +276,7 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
     ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('Feedback__Smtp__'))),
     ASPNETCORE_ENVIRONMENT: 'Production',
     DOTNET_ENVIRONMENT: 'Production',
-    ConnectionStrings__Feedback: env.ConnectionStrings__Feedback.replace(database, outageDatabase),
+    ConnectionStrings__DefaultConnection: env.ConnectionStrings__DefaultConnection.replace(database, outageDatabase),
   };
   const payload = { submissionId: randomUUID(), message: 'Private outage retry', replyEmail: 'outage-reply@example.test' };
   let createAttempted = false;
@@ -308,7 +327,7 @@ test('Production starts and keeps feedback and legacy routes available without f
 
   await stopApp();
   await startApp({ ...settings, Feedback__PublicOrigin: origin, Feedback__OwnerPassword: ownerPassword,
-    ConnectionStrings__Feedback: 'invalid feedback SQL connection string' });
+    ConnectionStrings__DefaultConnection: 'invalid application SQL connection string' });
   assert.equal((await submit(payload, 'https://different.example.test')).status, 403);
   assertUnavailable(await submit(payload));
   assert.equal((await http(inbox)).status, 401);
@@ -343,7 +362,7 @@ test('message-only feedback is saved with the origin and private SQL configured 
   await stopApp();
   const settings = {
     ...baseEnv,
-    ConnectionStrings__Feedback: env.ConnectionStrings__Feedback.replace(database, `${database}_Setup`),
+    ConnectionStrings__DefaultConnection: env.ConnectionStrings__DefaultConnection.replace(database, `${database}_Setup`),
     Feedback__PublicOrigin: origin,
     Feedback__Smtp__Host: env.Feedback__Smtp__Host,
     Feedback__Smtp__StartTls: 'false',
@@ -372,6 +391,80 @@ test('message-only feedback is saved with the origin and private SQL configured 
     assert.equal(attempted, sinkAttempts);
   } finally {
     await stopApp();
+    runDatabaseCommand(settings, 'drop', '--force');
+  }
+});
+
+test('AppDbContext upgrades old planner records and imports sent and pending feedback from a separate catalog', { timeout: 60000 }, async () => {
+  await stopApp();
+  const upgraded = `${database}_Upgrade`;
+  const legacy = `${database}_Legacy`;
+  const settings = {
+    ...baseEnv,
+    ConnectionStrings__DefaultConnection: env.ConnectionStrings__DefaultConnection.replace(database, upgraded),
+    Feedback__PublicOrigin: origin,
+    Feedback__OwnerPassword: ownerPassword,
+  };
+  const account = { email: 'existing-planner-user@example.test', password: randomUUID() };
+  const pendingId = randomUUID();
+  const sentId = randomUUID();
+  let legacyCreated = false;
+  try {
+    runDatabaseCommand(settings, 'update', previousAppMigration);
+    await startApp(settings);
+    assert.equal((await postJson('/api/auth/register', { ...account, confirmPassword: account.password, name: 'Existing user' })).status, 200);
+    const pendingTable = await submit({ submissionId: pendingId, message: 'Submit before migration' });
+    assertUnavailable(pendingTable);
+    assertUnavailable(await openInbox());
+    await stopApp();
+
+    querySql(upgraded, `
+      INSERT INTO dbo.FinancialProfiles (UserId, FinancialAssets, FinancialAssetGrowthRate, Salary, Expenses, CurrentAge, DeathAge, InflationRate)
+      SELECT Id, 76543.21, 0.032145, 86000.00, 32100.00, 48, 96, 0.025 FROM dbo.Users WHERE Email = N'${account.email}';`);
+    runDatabaseCommand(settings, 'update');
+    assert.equal(querySql(upgraded, `SELECT CONCAT(Savings, '|', SavingsGrowthRate, '|', RelationshipStatus, '|', IsHomeowner) FROM dbo.FinancialProfiles;`),
+      '76543.21|0.032145|single|1');
+    querySql('master', `CREATE DATABASE [${legacy}];`);
+    legacyCreated = true;
+    querySql(legacy, `
+      CREATE TABLE dbo.FeedbackSubmissions (Id uniqueidentifier PRIMARY KEY, Message nvarchar(2000) NOT NULL,
+        ReplyEmail nvarchar(254) NULL, ReceivedAt datetimeoffset NOT NULL, NextNotificationAt datetimeoffset NULL,
+        NotifiedAt datetimeoffset NULL, NotificationAttempts int NOT NULL);
+      INSERT INTO dbo.FeedbackSubmissions VALUES
+        ('${pendingId}', N'Legacy pending message', N'legacy-reply@example.test', '2025-07-20T10:00:00+00:00', '2025-07-20T10:15:00+00:00', NULL, 3),
+        ('${sentId}', N'Legacy sent message', NULL, '2025-07-20T10:01:00+00:00', NULL, '2025-07-20T10:02:00+00:00', 1);`);
+
+    const copy = readFileSync(new URL('../Documentation/ImportLegacyFeedback.sql', import.meta.url), 'utf8')
+      .replace('@LegacyDatabase sysname = NULL', `@LegacyDatabase sysname = N'${legacy}'`)
+      .replace('@AppDatabase sysname = NULL', `@AppDatabase sysname = N'${upgraded}'`);
+    assert.equal(querySql(upgraded, copy), '2');
+    assert.equal(querySql(upgraded, copy), '0');
+    const rowState = `SELECT CONCAT(Id, '|', Message, '|', ReplyEmail, '|', ReceivedAt, '|', NextNotificationAt, '|', NotifiedAt, '|', NotificationAttempts)`;
+    assert.equal(querySql(upgraded, `${rowState} FROM dbo.PlannerFeedback ORDER BY Id;`),
+      querySql(legacy, `${rowState} FROM dbo.FeedbackSubmissions ORDER BY Id;`));
+    querySql(legacy, `UPDATE dbo.FeedbackSubmissions SET Message = N'legacy sent message' WHERE Id = '${sentId}';`);
+    assert.throws(() => querySql(upgraded, copy), /A feedback ID has different content or delivery state/);
+    assert.equal(querySql(upgraded, `SELECT Message FROM dbo.PlannerFeedback WHERE Id = '${sentId}';`), 'Legacy sent message');
+    querySql(legacy, `UPDATE dbo.FeedbackSubmissions SET Message = N'Legacy sent message' WHERE Id = '${sentId}';`);
+
+    const sendsBefore = messages.length;
+    await startApp({ ...env, ...settings });
+    const login = await postJson('/api/auth/login', account);
+    assert.equal(login.status, 200);
+    const profile = await http('/api/financialprofile', { headers: { Authorization: `Bearer ${JSON.parse(login.body).token}` } });
+    assert.equal(profile.status, 200);
+    assert.equal(JSON.parse(profile.body).savings, 76543.21);
+    assert.equal(JSON.parse(profile.body).expenses, 32100);
+    assert.equal((await submit({ submissionId: pendingId, message: 'Legacy pending message', replyEmail: 'legacy-reply@example.test' })).status, 204);
+    const inboxAfter = await waitForInbox(reply => reply.body.match(/Sent to relay/g)?.length === 2, 22000, 2000);
+    assert.match(inboxAfter.body, /Legacy pending message/);
+    assert.match(inboxAfter.body, /Legacy sent message/);
+    assert.equal(inboxAfter.body.match(/<article>/g)?.length, 2);
+    assert.equal(messages.length, sendsBefore + 1);
+    assert.equal(querySql(legacy, 'SELECT COUNT(*) FROM dbo.FeedbackSubmissions;'), '2');
+  } finally {
+    await stopApp();
+    if (legacyCreated) querySql('master', `DROP DATABASE [${legacy}];`);
     runDatabaseCommand(settings, 'drop', '--force');
   }
 });

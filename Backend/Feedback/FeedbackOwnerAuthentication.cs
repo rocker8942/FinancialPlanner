@@ -30,7 +30,7 @@ internal sealed class FeedbackOwnerAuthentication(
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
         if (settings.OwnerCredential is null)
-            return FeedbackEndpoints.Unavailable(Response).ExecuteAsync(Context);
+            return FeedbackFeature.WriteUnavailableAsync(Response);
 
         Response.StatusCode = StatusCodes.Status401Unauthorized;
         if (Request.IsHttps)

@@ -5,12 +5,22 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using FinancialPlanner.Backend.Data;
+using FinancialPlanner.Backend.Feedback;
+using FinancialPlanner.Backend.Models;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
-namespace FinancialPlanner.Backend.Feedback;
+namespace FinancialPlanner.Backend.Controllers;
 
-internal static class FeedbackEndpoints
+[ApiController]
+[Route(FeedbackFeature.PublicPath)]
+public class FeedbackController(
+    [FromKeyedServices(FeedbackFeature.PrivateDatabase)] AppDbContext db,
+    FeedbackSettings settings, TimeProvider clock, ILogger<FeedbackController> logger) : ControllerBase
 {
     private const int MaxRequestBytes = 16 * 1024;
     private const int PageSize = 25;
@@ -20,43 +30,23 @@ internal static class FeedbackEndpoints
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
-    internal static void MapFeedback(this WebApplication app)
-    {
-        app.MapPost(FeedbackFeature.PublicPath, Submit)
-            .AllowAnonymous().RequireRateLimiting(FeedbackFeature.SubmissionLimit);
-        app.MapGet(FeedbackFeature.InboxPath, ReadInbox)
-            .RequireAuthorization(FeedbackOwnerAuthentication.SchemeName).RequireRateLimiting(FeedbackFeature.InboxLimit);
-    }
-
-    internal static async Task ApplyPrivacyHeaders(HttpContext context, RequestDelegate next)
-    {
-        if (context.Request.Path.StartsWithSegments(FeedbackFeature.PublicPath))
-        {
-            var headers = context.Response.Headers;
-            headers.CacheControl = "no-store";
-            headers["Referrer-Policy"] = "no-referrer";
-            headers["X-Content-Type-Options"] = "nosniff";
-            headers["X-Robots-Tag"] = "noindex, nofollow";
-            headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-        }
-        await next(context);
-    }
-
     private sealed record SubmissionRequest(Guid SubmissionId, string? Message, string? ReplyEmail);
 
-    private static async Task<IResult> Submit(HttpRequest request, FeedbackSettings settings, FeedbackDbContext db,
-        TimeProvider clock, ILoggerFactory loggers, CancellationToken cancellationToken)
+    [HttpPost]
+    [AllowAnonymous]
+    [EnableRateLimiting(FeedbackFeature.SubmissionLimit)]
+    public async Task<IActionResult> Submit(CancellationToken cancellationToken)
     {
         if (settings.PublicOrigin is null)
-            return Unavailable(request.HttpContext.Response);
-        if (!string.Equals(request.Headers.Origin, settings.PublicOrigin, StringComparison.Ordinal))
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return await UnavailableAsync();
+        if (!string.Equals(Request.Headers.Origin, settings.PublicOrigin, StringComparison.Ordinal))
+            return EmptyStatus(StatusCodes.Status403Forbidden);
         if (!settings.StorageConfigured)
-            return Unavailable(request.HttpContext.Response);
-        if (!request.HasJsonContentType())
-            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
-        if (request.ContentLength > MaxRequestBytes)
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            return await UnavailableAsync();
+        if (!Request.HasJsonContentType())
+            return EmptyStatus(StatusCodes.Status415UnsupportedMediaType);
+        if (Request.ContentLength > MaxRequestBytes)
+            return EmptyStatus(StatusCodes.Status413PayloadTooLarge);
 
         var body = new byte[MaxRequestBytes + 1];
         SubmissionRequest? input;
@@ -64,30 +54,31 @@ internal static class FeedbackEndpoints
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            var length = await request.Body.ReadAtLeastAsync(body, body.Length, false, deadline.Token);
+            // Bound body reads and reject unknown fields without reflecting submitted values in errors.
+            var length = await Request.Body.ReadAtLeastAsync(body, body.Length, false, deadline.Token);
             if (length > MaxRequestBytes)
-                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                return EmptyStatus(StatusCodes.Status413PayloadTooLarge);
             input = JsonSerializer.Deserialize<SubmissionRequest>(body.AsSpan(0, length), JsonOptions);
         }
         catch (JsonException)
         {
-            return Results.BadRequest();
+            return EmptyStatus(StatusCodes.Status400BadRequest);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Results.StatusCode(StatusCodes.Status408RequestTimeout);
+            return EmptyStatus(StatusCodes.Status408RequestTimeout);
         }
 
         if (input is null || input.SubmissionId == Guid.Empty ||
             input.Message is not { Length: > 0 and <= FeedbackSubmission.MessageLimit } rawMessage ||
             string.IsNullOrWhiteSpace(rawMessage) || rawMessage.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')) ||
             input.ReplyEmail is { Length: > FeedbackSubmission.EmailLimit })
-            return Results.BadRequest();
+            return EmptyStatus(StatusCodes.Status400BadRequest);
 
         var email = input.ReplyEmail?.Trim();
         if (email?.Length == 0) email = null;
         if (email is not null && (!MailAddress.TryCreate(email, out var address) || address.Address != email))
-            return Results.BadRequest();
+            return EmptyStatus(StatusCodes.Status400BadRequest);
 
         var now = clock.GetUtcNow();
         var submission = new FeedbackSubmission
@@ -101,7 +92,7 @@ internal static class FeedbackEndpoints
 
         try
         {
-            db.Submissions.Add(submission);
+            db.FeedbackSubmissions.Add(submission);
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
@@ -109,38 +100,40 @@ internal static class FeedbackEndpoints
             catch (DbUpdateException error) when (error.InnerException is SqlException { Number: 2601 or 2627 })
             {
                 // SQL Server's primary key arbitrates concurrent submissions across processes.
-                var saved = await db.Submissions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == submission.Id, cancellationToken);
+                var saved = await db.FeedbackSubmissions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == submission.Id, cancellationToken);
                 if (saved is null) throw;
                 if (saved.Message != submission.Message || saved.ReplyEmail != submission.ReplyEmail)
-                    return Results.Conflict();
+                    return EmptyStatus(StatusCodes.Status409Conflict);
             }
-            return Results.NoContent();
+            return NoContent();
         }
         catch (Exception error) when (IsStorageFailure(error))
         {
-            loggers.CreateLogger("Feedback").LogWarning("Feedback storage is unavailable.");
-            return Unavailable(request.HttpContext.Response);
+            logger.LogWarning("Feedback storage is unavailable.");
+            return await UnavailableAsync();
         }
     }
 
-    private static async Task<IResult> ReadInbox(HttpRequest request, FeedbackSettings settings, FeedbackDbContext db,
-        ILoggerFactory loggers, CancellationToken cancellationToken)
+    [HttpGet(FeedbackFeature.InboxRoute)]
+    [Authorize(Policy = FeedbackOwnerAuthentication.SchemeName)]
+    [EnableRateLimiting(FeedbackFeature.InboxLimit)]
+    public async Task<IActionResult> ReadInbox(CancellationToken cancellationToken)
     {
-        if (!settings.StorageConfigured) return Unavailable(request.HttpContext.Response);
+        if (!settings.StorageConfigured) return await UnavailableAsync();
         var page = 1;
-        if (request.Query.TryGetValue("page", out var value) && (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out page) ||
-            page < 1 || page >= int.MaxValue / PageSize)) return Results.BadRequest();
+        if (Request.Query.TryGetValue("page", out var value) && (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out page) ||
+            page < 1 || page >= int.MaxValue / PageSize)) return EmptyStatus(StatusCodes.Status400BadRequest);
 
         List<FeedbackSubmission> rows;
         try
         {
-            rows = await db.Submissions.AsNoTracking().OrderByDescending(row => row.ReceivedAt).ThenByDescending(row => row.Id)
+            rows = await db.FeedbackSubmissions.AsNoTracking().OrderByDescending(row => row.ReceivedAt).ThenByDescending(row => row.Id)
                 .Skip((page - 1) * PageSize).Take(PageSize + 1).ToListAsync(cancellationToken);
         }
         catch (Exception error) when (IsStorageFailure(error))
         {
-            loggers.CreateLogger("Feedback").LogWarning("Feedback inbox storage is unavailable.");
-            return Unavailable(request.HttpContext.Response);
+            logger.LogWarning("Feedback inbox storage is unavailable.");
+            return await UnavailableAsync();
         }
 
         var html = new StringBuilder("""
@@ -167,7 +160,7 @@ internal static class FeedbackEndpoints
             if (rows.Count > PageSize) html.Append($"<p><a href=\"?page={page + 1}\">Older submissions</a></p>");
             html.Append("</nav>");
         }
-        return Results.Content(html.Append("</main></html>").ToString(), "text/html; charset=utf-8");
+        return Content(html.Append("</main></html>").ToString(), "text/html; charset=utf-8");
     }
 
     private static bool IsStorageFailure(Exception error)
@@ -179,10 +172,15 @@ internal static class FeedbackEndpoints
         return error is DbException or TimeoutException;
     }
 
-    internal static IResult Unavailable(HttpResponse response)
+    private async Task<IActionResult> UnavailableAsync()
     {
-        response.Headers.RetryAfter = "30";
-        return Results.Text("Feedback is temporarily unavailable. Please try again later.",
-            statusCode: StatusCodes.Status503ServiceUnavailable);
+        await FeedbackFeature.WriteUnavailableAsync(Response);
+        return new EmptyResult();
+    }
+
+    private IActionResult EmptyStatus(int statusCode)
+    {
+        Response.StatusCode = statusCode;
+        return new EmptyResult();
     }
 }

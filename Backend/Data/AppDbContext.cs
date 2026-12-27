@@ -9,6 +9,7 @@ namespace FinancialPlanner.Backend.Data
 
         public DbSet<User> Users { get; set; }
         public DbSet<FinancialProfile> FinancialProfiles { get; set; }
+        public DbSet<FeedbackSubmission> FeedbackSubmissions => Set<FeedbackSubmission>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -59,6 +60,13 @@ namespace FinancialPlanner.Backend.Data
             modelBuilder.Entity<FinancialProfile>()
                 .Property(fp => fp.PartnerPensionAmount)
                 .HasPrecision(18, 2);
+
+            var feedback = modelBuilder.Entity<FeedbackSubmission>().ToTable("PlannerFeedback", "dbo");
+            feedback.Property(row => row.Id).ValueGeneratedNever();
+            feedback.Property(row => row.Message).HasMaxLength(FeedbackSubmission.MessageLimit);
+            feedback.Property(row => row.ReplyEmail).HasMaxLength(FeedbackSubmission.EmailLimit);
+            feedback.HasIndex(row => new { row.ReceivedAt, row.Id });
+            feedback.HasIndex(row => row.NextNotificationAt).HasFilter("[NextNotificationAt] IS NOT NULL");
         }
     }
 }

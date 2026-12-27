@@ -74,7 +74,7 @@ builder.AddFeedback(useLoopbackForwardedFor);
 var app = builder.Build();
 
 if (useLoopbackForwardedFor) app.UseForwardedHeaders();
-app.Use(FeedbackEndpoints.ApplyPrivacyHeaders);
+app.Use(FeedbackFeature.ApplyPrivacyHeaders);
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -91,7 +91,6 @@ app.UseHttpsRedirection();
 
 app.UseRouting();
 app.UseRateLimiter();
-app.MapFeedback();
 
 app.UseAuthentication();
 app.UseAuthorization();

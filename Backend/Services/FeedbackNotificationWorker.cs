@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Mail;
+using FinancialPlanner.Backend.Data;
+using FinancialPlanner.Backend.Feedback;
 using Microsoft.EntityFrameworkCore;
 
-namespace FinancialPlanner.Backend.Feedback;
+namespace FinancialPlanner.Backend.Services;
 
 internal interface IFeedbackMailer
 {
@@ -27,13 +29,14 @@ internal sealed class FeedbackSmtpMailer(FeedbackSettings settings) : IFeedbackM
     }
 }
 
-internal sealed class FeedbackNotificationDelivery(FeedbackDbContext db, IFeedbackMailer mailer, TimeProvider clock,
+internal sealed class FeedbackNotificationDelivery([FromKeyedServices(FeedbackFeature.PrivateDatabase)] AppDbContext db,
+    IFeedbackMailer mailer, TimeProvider clock,
     ILogger<FeedbackNotificationDelivery> logger)
 {
     internal async Task<bool> DeliverNextAsync(CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        var due = db.Submissions.Where(row => row.NextNotificationAt <= now);
+        var due = db.FeedbackSubmissions.Where(row => row.NextNotificationAt <= now);
         var submission = await due.OrderBy(row => row.NextNotificationAt).Select(row => new
         {
             row.Id,
@@ -63,7 +66,7 @@ internal sealed class FeedbackNotificationDelivery(FeedbackDbContext db, IFeedba
             logger.LogWarning("Feedback notification could not reach the relay. A retry is scheduled.");
         }
 
-        await db.Submissions.Where(row => row.Id == submission.Id && row.NextNotificationAt == leaseUntil)
+        await db.FeedbackSubmissions.Where(row => row.Id == submission.Id && row.NextNotificationAt == leaseUntil)
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.NotifiedAt, sentAt)
                 .SetProperty(row => row.NextNotificationAt, retryAt), cancellationToken);
         return true;
