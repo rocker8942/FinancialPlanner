@@ -112,10 +112,10 @@ internal static class FeedbackEndpoints
             }
             return Results.NoContent();
         }
-        catch (Exception error) when (error is DbException or DbUpdateException or TimeoutException)
+        catch (Exception error) when (IsStorageFailure(error))
         {
             loggers.CreateLogger("Feedback").LogWarning("Feedback storage is unavailable.");
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return StorageUnavailable(request.HttpContext.Response);
         }
     }
 
@@ -132,10 +132,10 @@ internal static class FeedbackEndpoints
             rows = await db.Submissions.AsNoTracking().OrderByDescending(row => row.ReceivedAt).ThenByDescending(row => row.Id)
                 .Skip((page - 1) * PageSize).Take(PageSize + 1).ToListAsync(cancellationToken);
         }
-        catch (Exception error) when (error is DbException or TimeoutException)
+        catch (Exception error) when (IsStorageFailure(error))
         {
             loggers.CreateLogger("Feedback").LogWarning("Feedback inbox storage is unavailable.");
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return StorageUnavailable(request.HttpContext.Response);
         }
 
         var html = new StringBuilder("""
@@ -163,5 +163,21 @@ internal static class FeedbackEndpoints
             html.Append("</nav>");
         }
         return Results.Content(html.Append("</main></html>").ToString(), "text/html; charset=utf-8");
+    }
+
+    private static bool IsStorageFailure(Exception error)
+    {
+        // EF can wrap a provider connection failure in its execution strategy and during SaveChanges.
+        while (error is (InvalidOperationException or DbUpdateException) && error.InnerException is { } cause)
+            error = cause;
+
+        return error is DbException or TimeoutException;
+    }
+
+    private static IResult StorageUnavailable(HttpResponse response)
+    {
+        response.Headers.RetryAfter = "30";
+        return Results.Text("Feedback is temporarily unavailable. Please try again later.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 }

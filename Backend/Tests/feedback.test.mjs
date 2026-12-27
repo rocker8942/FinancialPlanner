@@ -79,8 +79,8 @@ const smtp = createServer(socket => {
   });
 });
 
-async function startApp() {
-  app = spawn('dotnet', ['bin/Debug/net8.0/FinancialPlanner.Backend.dll', '--urls', 'https://127.0.0.1:0'], { cwd: backend, env });
+async function startApp(settings = env) {
+  app = spawn('dotnet', ['bin/Debug/net8.0/FinancialPlanner.Backend.dll', '--urls', 'https://127.0.0.1:0'], { cwd: backend, env: settings });
   baseUrl = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Backend did not listen in time.')), 30000);
     app.stdout.on('data', chunk => {
@@ -236,4 +236,54 @@ test('input limits, origin checks and per-client throttling fail without echoing
     assert.equal((await submit(input, origin, `192.0.2.${count + 2}`)).status, 400);
   }
   assert.equal((await submit(input, origin, '192.0.2.114')).status, 429);
+});
+
+test('a missing SQL catalog in Production returns private 503s and the same submission can be retried', { timeout: 50000 }, async () => {
+  await stopApp();
+  const outageDatabase = `${database}_Outage`;
+  const settings = {
+    ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('Feedback__Smtp__'))),
+    ASPNETCORE_ENVIRONMENT: 'Production',
+    DOTNET_ENVIRONMENT: 'Production',
+    ConnectionStrings__Feedback: env.ConnectionStrings__Feedback.replace(database, outageDatabase),
+  };
+  const ef = (action, ...args) => execFileSync('dotnet', ['ef', 'database', action, '--context', 'FeedbackDbContext', '--no-build', ...args], {
+    cwd: backend, stdio: 'inherit', env: settings,
+  });
+  const payload = { submissionId: randomUUID(), message: 'Private outage retry', replyEmail: 'outage-reply@example.test' };
+  let createAttempted = false;
+  try {
+    const productionLogStart = appOutput.length;
+    await startApp(settings);
+    const replies = await Promise.all([submit(payload), openInbox()]);
+    assert.match(appOutput.slice(productionLogStart), /Hosting environment: Production/);
+    assert.deepEqual(replies.map(reply => reply.status), [503, 503]);
+    for (const reply of replies) {
+      assert.equal(reply.headers['cache-control'], 'no-store');
+      assert.equal(reply.headers['referrer-policy'], 'no-referrer');
+      assert.match(reply.headers['retry-after'], /^\d+$/);
+      assert.equal(reply.body, 'Feedback is temporarily unavailable. Please try again later.');
+    }
+    assert.doesNotMatch(appOutput.slice(productionLogStart), /Private outage retry|outage-reply@example\.test/);
+
+    createAttempted = true;
+    ef('update');
+    const deadline = Date.now() + 20000;
+    let retry;
+    do {
+      retry = await submit(payload);
+      if (retry.status !== 503) break;
+      await delay(5000);
+    } while (Date.now() < deadline);
+    assert.equal(retry.status, 204);
+    assert.equal((await submit(payload)).status, 204);
+    const saved = await openInbox();
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.match(/<article>/g)?.length, 1);
+    assert.match(saved.body, /Private outage retry/);
+    assert.match(saved.body, /outage-reply@example\.test/);
+  } finally {
+    await stopApp();
+    if (createAttempted) ef('drop', '--force');
+  }
 });
