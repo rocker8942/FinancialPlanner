@@ -100,6 +100,48 @@ async function expectWholeAmounts(page: Page) {
 
 const yearAt45 = (age: number) => new Date().getFullYear() + age - 45;
 
+// Each group opens with a full-width heading that sits directly above its own rows, and the next group
+// starts only after a clear break, so no figure can read as belonging to the group above it.
+async function expectGroupedLayout(page: Page) {
+  const layout = await panel(page).locator('tbody').evaluateAll(nodes => nodes.map(group => {
+    const box = (element: Element) => element.getBoundingClientRect();
+    const table = box(group.closest('table')!);
+    const heading = box(group.querySelector('.group-heading th')!);
+    const rows = [...group.querySelectorAll('tr:not(.group-heading)')];
+    // Bottom of the last line of text rather than of the row, because the row carries the space after it.
+    const lastRow = rows[rows.length - 1];
+    const textBottom = Math.max(...[...lastRow.querySelectorAll('th, td')].flatMap(cell => {
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      return [...text.getClientRects()].map(rect => rect.bottom);
+    }));
+    return {
+      spansTable: Math.abs(heading.left - table.left) <= 1 && Math.abs(heading.right - table.right) <= 1,
+      rowsBelowHeading: rows.every(row => box(row).top >= heading.bottom - 1),
+      headingTop: heading.top,
+      textBottom
+    };
+  }));
+  expect(layout).toHaveLength(3);
+  for (const [index, group] of layout.entries()) {
+    expect(group.spansTable).toBe(true);
+    expect(group.rowsBelowHeading).toBe(true);
+    if (index > 0) expect(group.headingTop - layout[index - 1].textBottom).toBeGreaterThanOrEqual(16);
+  }
+}
+
+// The heading band has to stay a visible band in the dark theme as well as the light one.
+async function expectBandDistinctInDarkTheme(page: Page, mobile: boolean) {
+  await activate(page.locator('button[title="Switch to dark mode"]:visible'), mobile);
+  const theme = await panel(page).evaluate(node => ({
+    dark: document.documentElement.classList.contains('dark'),
+    card: getComputedStyle(node).backgroundColor,
+    band: getComputedStyle(node.querySelector('.group-heading th')!).backgroundColor
+  }));
+  expect(theme.dark).toBe(true);
+  expect(theme.band).not.toBe(theme.card);
+}
+
 for (const mobile of [false, true]) {
   test.describe(mobile ? '375px touch viewport' : '1280px keyboard viewport', () => {
     test.use({ viewport: mobile ? { width: 375, height: 812 } : { width: 1280, height: 900 }, hasTouch: mobile });
@@ -134,10 +176,19 @@ for (const mobile of [false, true]) {
       await expect(panel(page).locator('.comparison-takeaway')).toHaveText('Only retiring at 62 projects a cash shortfall.');
       await expect(notices(page)).toHaveCount(0);
 
-      // Each stress test names the exact rates it moved and carries its own figures.
-      await expect(panel(page).locator('.stress-heading th')).toHaveText([
-        'Stress test: higher mortgage interest: Mortgage Interest Rate 6% → 8%',
-        'Stress test: lower investment returns: Expected Savings Growth Rate 2.5% → 0.5%, Superannuation Return Rate 7% → 5%'
+      // Three row groups under the same two age columns: the plan as entered, then each stress test
+      // naming the exact rates it moved, and each group carries its own figures.
+      const rowGroups = panel(page).locator('tbody');
+      await expect(rowGroups).toHaveCount(3);
+      await expect(rowGroups.locator('.group-title')).toHaveText([
+        'Your plan as entered',
+        'Stress test: higher mortgage interest',
+        'Stress test: lower investment returns'
+      ]);
+      await expect(rowGroups.nth(1).locator('.group-assumption')).toHaveText(['Mortgage Interest Rate 6% → 8%']);
+      await expect(rowGroups.nth(2).locator('.group-assumption')).toHaveText([
+        'Expected Savings Growth Rate 2.5% → 0.5%',
+        'Superannuation Return Rate 7% → 5%'
       ]);
       expect(await cells(page, 'Mortgage owing at retirement', 1)).toEqual(['$262,878', '$244,108']);
       expect(await cells(page, 'First cash shortfall', 1)).toEqual([`Age 79 (${yearAt45(79)})`, `Age 88 (${yearAt45(88)})`]);
@@ -145,7 +196,11 @@ for (const mobile of [false, true]) {
       await panel(page).scrollIntoViewIfNeeded();
       await fitsViewport(page);
       await expectWholeAmounts(page);
+      await expectGroupedLayout(page);
       await shot(page, testInfo, 'retirement-comparison.png');
+      await expectBandDistinctInDarkTheme(page, mobile);
+      await expectWholeAmounts(page);
+      await shot(page, testInfo, 'retirement-comparison-dark.png');
 
       // Opening the comparison changed neither the entered retirement age nor the saved plan.
       await expect(field(page, 'currentAge')).toHaveValue('45');
@@ -207,10 +262,16 @@ test.describe('Korean planner on a phone', () => {
     for (const text of await cells(page, '은퇴 시 남은 주택담보대출')) {
       expect(text === '완납' || text === '주택담보대출 없음' || /^₩[\d,]+$/.test(text), text).toBe(true);
     }
-    await expect(panel(page).locator('.stress-heading th').first()).toContainText('스트레스 테스트: 주택담보대출 금리 상승');
+    await expect(panel(page).locator('.group-title')).toHaveText([
+      '입력한 계획 그대로',
+      '스트레스 테스트: 주택담보대출 금리 상승',
+      '스트레스 테스트: 투자 수익률 하락'
+    ]);
+    await expect(panel(page).locator('tbody').nth(1).locator('.group-assumption')).toHaveText(['주택담보대출 금리 6% → 8%']);
     await panel(page).scrollIntoViewIfNeeded();
     await fitsViewport(page);
     await expectWholeAmounts(page);
+    await expectGroupedLayout(page);
     await shot(page, testInfo, 'korean-retirement-comparison.png');
   });
 });

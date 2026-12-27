@@ -86,6 +86,7 @@
       "first_pension": "First pension income",
       "pension_from": "Age {age}",
       "no_pension": "None projected",
+      "base_case": "Your plan as entered",
       "stress_help": "Each stress test reruns both options with one assumption made worse.",
       "stress_higher_rate": "Stress test: higher mortgage interest",
       "stress_lower_returns": "Stress test: lower investment returns",

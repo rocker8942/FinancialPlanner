@@ -39,11 +39,19 @@
                 </th>
               </tr>
             </thead>
+            <!-- One row group per set of assumptions under the same two age columns: the plan as entered,
+                 then each stress test. Every group opens with a full-width heading that names the rows
+                 below it, and a stress test also states the rates it moved. -->
             <tbody v-for="test in comparison.stressTests" :key="test.id">
-              <tr v-if="test.id !== 'base'" class="stress-heading">
-                <th scope="colgroup" :colspan="columns">{{ stressLabel(test) }}</th>
+              <tr class="group-heading">
+                <th scope="rowgroup" :colspan="columns">
+                  <span class="group-title">{{ groupTitle(test) }}</span>
+                  <span v-for="line in assumptionLines(test)" :key="line.key" class="group-assumption">
+                    {{ line.name }} <span class="rate-change">{{ pct(line.from) }} → {{ pct(line.to) }}</span>
+                  </span>
+                </th>
               </tr>
-              <tr v-if="test.id !== 'base' && !test.applicable">
+              <tr v-if="!test.applicable">
                 <td :colspan="columns" class="stress-note">{{ t('planner.retirement_comparison.stress_not_applicable') }}</td>
               </tr>
               <template v-else>
@@ -84,7 +92,6 @@ import { compareRetirementAges, DEFAULT_RETIREMENT_COMPARISON_AGES } from '../ut
 import type {
   FinancialProfile,
   ICountryConfig,
-  RateChange,
   RetirementAgeOutcome,
   RetirementStressTest
 } from '../utils/models/FinancialTypes';
@@ -182,18 +189,25 @@ function pensionText(outcome: RetirementAgeOutcome) {
     : t('planner.retirement_comparison.pension_from', { age: outcome.firstPensionAge });
 }
 
-const rateLabel = (name: string, change: RateChange | null) =>
-  change ? `${name} ${pct(change.from)} → ${pct(change.to)}` : '';
 const superRateLabel = computed(() => t(localeStore.locale === 'kr' ? 'planner.comparison.pension_growth' : 'form.advanced.super_rate_label'));
 
-// The label states the exact rates the test moved, so the visitor can see what was stressed.
-function stressLabel(test: RetirementStressTest) {
-  return test.id === 'higher-mortgage-rate'
-    ? `${t('planner.retirement_comparison.stress_higher_rate')}: ${rateLabel(t('form.advanced.mortgage_rate_label'), test.mortgageRate)}`
-    : `${t('planner.retirement_comparison.stress_lower_returns')}: ${[
-        rateLabel(t('form.advanced.savings_growth_label'), test.savingsGrowthRate),
-        rateLabel(superRateLabel.value, test.superannuationRate)
-      ].join(', ')}`;
+function groupTitle(test: RetirementStressTest) {
+  const key = 'planner.retirement_comparison';
+  return test.id === 'base'
+    ? t(`${key}.base_case`)
+    : t(test.id === 'higher-mortgage-rate' ? `${key}.stress_higher_rate` : `${key}.stress_lower_returns`);
+}
+
+// The lines under a stress heading state the exact rates the test moved, so the visitor can see what was stressed.
+function assumptionLines(test: RetirementStressTest) {
+  const rates = test.id === 'higher-mortgage-rate'
+    ? [{ key: 'mortgageRate', change: test.mortgageRate, name: t('form.advanced.mortgage_rate_label') }]
+    : [
+        { key: 'savingsGrowthRate', change: test.savingsGrowthRate, name: t('form.advanced.savings_growth_label') },
+        { key: 'superannuationRate', change: test.superannuationRate, name: superRateLabel.value }
+      ];
+  return rates.flatMap(({ key, change, name }) =>
+    change ? [{ key, name, from: change.from, to: change.to }] : []);
 }
 </script>
 
@@ -319,14 +333,38 @@ tbody tr:last-child > * {
   border-bottom: 0;
 }
 
-tbody + tbody > tr:first-child > * {
-  border-top: 1px solid var(--border-color);
+/* Every group opens with a full-width heading band, so its rows read as one block. --hover-bg is the
+   one neutral surface token that stays distinct from the card in both the light and the dark theme. */
+.group-heading th {
+  padding: 0.625rem 0.375rem;
+  background: var(--hover-bg);
+  color: var(--text-primary);
+  font-weight: 650;
 }
 
-.stress-heading th {
-  padding-top: 0.75rem;
-  text-align: left;
-  font-weight: 650;
+/* Open space after a group's last figure, then an accent rule, before the next stress test begins. */
+tbody:not(:last-of-type) tr:last-child > * {
+  padding-bottom: 1.25rem;
+}
+
+tbody + tbody .group-heading th {
+  border-top: 2px solid var(--accent-text);
+}
+
+.group-title,
+.group-assumption {
+  display: block;
+}
+
+.group-assumption {
+  margin-top: 0.125rem;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+/* A rate change stays on one line, so the arrow never opens a line without the rate it moves from. */
+.rate-change {
+  white-space: nowrap;
 }
 
 .stress-note {
