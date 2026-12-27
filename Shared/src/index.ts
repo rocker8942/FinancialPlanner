@@ -10,5 +10,6 @@ export * from './calculations/expenseOptimizer.js';
 export * from './calculations/expenseToZeroNetWorthOrchestrator.js';
 export * from './calculations/lifetimeIncomeCalculator.js';
 export * from './calculations/reverseMortgageCalculator.js';
+export * from './calculations/retirementAgeComparison.js';
 export * from './services/agePensionService.js';
 export * from './utils/taxCalculation.js';

@@ -81,6 +81,12 @@
           :projection="projection"
           :blocked="status.blocked"
         />
+        <RetirementAgeComparison
+          v-if="currentProfile"
+          :profile="currentProfile"
+          :country-config="countryConfig"
+          :blocked="status.blocked"
+        />
         <NetWealthChart
           :projection="projection"
           :current-age="currentProfile?.currentAge"
@@ -104,6 +110,7 @@ import NetWealthChart from '../components/NetWealthChart.vue';
 import AssetInputFormRefactored from '../components/AssetInputFormRefactored.vue';
 import SummaryCards from '../components/SummaryCards.vue';
 import PlanComparison from '../components/PlanComparison.vue';
+import RetirementAgeComparison from '../components/RetirementAgeComparison.vue';
 import { calculateFinancialPlanModular, auCountryConfig, krCountryConfig } from '../utils/calculations/financialPlanOrchestrator';
 import { optimizeExpenseToZeroNetWorth } from '../utils/calculations/expenseOptimizer';
 import { useLocaleStore } from '../store/locale';
