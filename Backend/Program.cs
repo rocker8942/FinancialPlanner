@@ -67,11 +67,13 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
-builder.AddFeedback();
+var useLoopbackForwardedFor = bool.TryParse(builder.Configuration["Feedback:UseLoopbackForwardedFor"], out var forwardFromLoopback)
+    && forwardFromLoopback;
+builder.AddFeedback(useLoopbackForwardedFor);
 
 var app = builder.Build();
 
-if (builder.Configuration.GetValue<bool>("Feedback:UseLoopbackForwardedFor")) app.UseForwardedHeaders();
+if (useLoopbackForwardedFor) app.UseForwardedHeaders();
 app.Use(FeedbackEndpoints.ApplyPrivacyHeaders);
 
 // Configure the HTTP request pipeline.

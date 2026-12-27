@@ -19,7 +19,7 @@ The backend registers both routes at startup. Without a configured planner origi
 | `Feedback__Smtp__From` | Relay-authorized sender address. |
 | `Feedback__Smtp__Recipient` | The owner-approved destination address. |
 | `Feedback__Smtp__Username`, `Feedback__Smtp__Password` | Relay credentials, if required. Configure both or omit both. |
-| `Feedback__UseLoopbackForwardedFor` | Enable only when a loopback proxy strips incoming `X-Feedback-Client-IP` and replaces it with the verified client IP. Otherwise the backend limits requests by its direct peer. |
+| `Feedback__UseLoopbackForwardedFor` | Set to `true` only when a loopback proxy strips incoming `X-Feedback-Client-IP` and replaces it with the verified client IP. An absent, false or malformed value limits requests by the direct peer. |
 
 Use a migration identity to provision the table and the separate `__FeedbackMigrationsHistory` history. Set `ConnectionStrings__Feedback` for the migration process and run this from the repository root using EF CLI 8.
 

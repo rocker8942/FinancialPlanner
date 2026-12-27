@@ -34,7 +34,7 @@ internal static class FeedbackFeature
     internal const string SubmissionLimit = "feedback-submission";
     internal const string InboxLimit = "feedback-inbox";
 
-    internal static void AddFeedback(this WebApplicationBuilder builder)
+    internal static void AddFeedback(this WebApplicationBuilder builder, bool useLoopbackForwardedFor)
     {
         var config = builder.Configuration;
         var development = builder.Environment.IsDevelopment();
@@ -68,7 +68,7 @@ internal static class FeedbackFeature
             options.AddPolicy(InboxLimit, context => Limiter(ClientKey(context), 30, TimeSpan.FromMinutes(1)));
         });
 
-        if (config.GetValue<bool>("Feedback:UseLoopbackForwardedFor"))
+        if (useLoopbackForwardedFor)
         {
             builder.Services.Configure<ForwardedHeadersOptions>(options =>
             {
