@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace FinancialPlanner.Backend.Feedback;
@@ -30,7 +31,22 @@ public sealed class FeedbackDbContext(DbContextOptions<FeedbackDbContext> option
         submissions.HasIndex(row => row.NextNotificationAt).HasFilter("[NextNotificationAt] IS NOT NULL");
     }
 
-    public static void Configure(DbContextOptionsBuilder options, string connectionString) => options
+    internal static string? ReadConnectionString(string? connection)
+    {
+        if (string.IsNullOrWhiteSpace(connection)) return null;
+        try
+        {
+            var sql = new SqlConnectionStringBuilder(connection);
+            // Never rely on the SQL client's default server or the login's default database.
+            return string.IsNullOrWhiteSpace(sql.DataSource) || string.IsNullOrWhiteSpace(sql.InitialCatalog) ? null : connection;
+        }
+        catch (Exception error) when (error is ArgumentException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    public static void Configure(DbContextOptionsBuilder options, string? connectionString) => options
         .UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__FeedbackMigrationsHistory"))
         // Report operation failures with application-owned messages. Provider error details can contain row values.
         .ConfigureWarnings(warnings => warnings.Ignore(

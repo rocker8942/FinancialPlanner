@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace FinancialPlanner.Backend.Feedback;
 
-internal sealed record FeedbackSettings(string PublicOrigin, byte[] OwnerCredential, FeedbackSmtpSettings? Smtp);
+internal sealed record FeedbackSettings(string? PublicOrigin, byte[]? OwnerCredential, bool StorageConfigured, FeedbackSmtpSettings? Smtp);
 
 internal sealed class FeedbackSmtpSettings
 {
@@ -20,6 +20,7 @@ internal sealed class FeedbackSmtpSettings
     public string? Password { get; init; }
 
     internal bool IsValid(bool development) =>
+        !string.IsNullOrWhiteSpace(Host) &&
         Port is > 0 and <= 65535 &&
         (StartTls || (development && (Host == "localhost" || (IPAddress.TryParse(Host, out var ip) && IPAddress.IsLoopback(ip))))) &&
         MailAddress.TryCreate(From, out _) && MailAddress.TryCreate(Recipient, out _) &&
@@ -37,27 +38,20 @@ internal static class FeedbackFeature
     {
         var config = builder.Configuration;
         var development = builder.Environment.IsDevelopment();
-        var origin = config["Feedback:PublicOrigin"];
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var publicUri) || origin != publicUri.GetLeftPart(UriPartial.Authority) ||
-            publicUri.UserInfo.Length != 0 || (publicUri.Scheme != Uri.UriSchemeHttps &&
-                !(development && publicUri.Scheme == Uri.UriSchemeHttp && publicUri.IsLoopback)))
-            throw new InvalidOperationException("Configure Feedback:PublicOrigin as a canonical HTTPS origin.");
-
+        var origin = ReadPublicOrigin(config["Feedback:PublicOrigin"], development);
         var password = config["Feedback:OwnerPassword"];
-        if (password is not { Length: 43 } || password.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_'))
-            throw new InvalidOperationException("Configure Feedback:OwnerPassword with a 32-byte random Base64URL credential.");
+        var credential = password is { Length: 43 } && password.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+            ? FeedbackOwnerAuthentication.EncodeCredential(password) : null;
+        var connection = FeedbackDbContext.ReadConnectionString(config.GetConnectionString("Feedback"));
+        var smtp = connection is not null && origin is not null && credential is not null
+            ? ReadSmtpSettings(config.GetSection("Feedback:Smtp"), development) : null;
 
-        var connection = config.GetConnectionString("Feedback");
-        if (string.IsNullOrWhiteSpace(connection))
-            throw new InvalidOperationException("Configure ConnectionStrings:Feedback with a private SQL Server connection.");
-
-        var smtp = config.GetSection("Feedback:Smtp").Get<FeedbackSmtpSettings>();
-        if (smtp is not null && (string.IsNullOrWhiteSpace(smtp.Host) || !smtp.IsValid(development)))
-            throw new InvalidOperationException("Configure a complete Feedback:Smtp relay or omit that section to queue mail.");
-
-        builder.Services.AddSingleton(new FeedbackSettings(origin, FeedbackOwnerAuthentication.EncodeCredential(password), smtp));
+        builder.Services.AddSingleton(new FeedbackSettings(origin, credential, connection is not null, smtp));
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddDbContext<FeedbackDbContext>(options => FeedbackDbContext.Configure(options, connection));
+        builder.Services.AddDbContext<FeedbackDbContext>(options =>
+        {
+            if (connection is not null) FeedbackDbContext.Configure(options, connection);
+        });
         builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, FeedbackOwnerAuthentication>(FeedbackOwnerAuthentication.SchemeName, _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(FeedbackOwnerAuthentication.SchemeName, policy => policy
             .AddAuthenticationSchemes(FeedbackOwnerAuthentication.SchemeName).RequireAuthenticatedUser());
@@ -90,6 +84,25 @@ internal static class FeedbackFeature
             builder.Services.AddSingleton<IFeedbackMailer, FeedbackSmtpMailer>();
             builder.Services.AddScoped<FeedbackNotificationDelivery>();
             builder.Services.AddHostedService<FeedbackNotificationWorker>();
+        }
+    }
+
+    private static string? ReadPublicOrigin(string? origin, bool development) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && origin == uri.GetLeftPart(UriPartial.Authority) &&
+        uri.UserInfo.Length == 0 && (uri.Scheme == Uri.UriSchemeHttps ||
+            (development && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ? origin : null;
+
+    private static FeedbackSmtpSettings? ReadSmtpSettings(IConfigurationSection section, bool development)
+    {
+        try
+        {
+            var relay = section.Get<FeedbackSmtpSettings>();
+            return relay?.IsValid(development) == true ? relay : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // A malformed typed setting such as the port must leave notifications queued.
+            return null;
         }
     }
 

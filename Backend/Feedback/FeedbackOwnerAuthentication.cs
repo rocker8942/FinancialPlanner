@@ -18,7 +18,8 @@ internal sealed class FeedbackOwnerAuthentication(
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var valid = Request.IsHttps && MatchesOwnerCredential(Request.Headers.Authorization, settings.OwnerCredential);
+        var valid = Request.IsHttps && settings.OwnerCredential is { } credential &&
+            MatchesOwnerCredential(Request.Headers.Authorization, credential);
         if (!valid)
             return Task.FromResult(AuthenticateResult.NoResult());
 
@@ -28,6 +29,9 @@ internal sealed class FeedbackOwnerAuthentication(
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
+        if (settings.OwnerCredential is null)
+            return FeedbackEndpoints.Unavailable(Response).ExecuteAsync(Context);
+
         Response.StatusCode = StatusCodes.Status401Unauthorized;
         if (Request.IsHttps)
             Response.Headers.WWWAuthenticate = "Basic realm=\"FinancialPlanner feedback\"";

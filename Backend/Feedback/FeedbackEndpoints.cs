@@ -47,8 +47,12 @@ internal static class FeedbackEndpoints
     private static async Task<IResult> Submit(HttpRequest request, FeedbackSettings settings, FeedbackDbContext db,
         TimeProvider clock, ILoggerFactory loggers, CancellationToken cancellationToken)
     {
+        if (settings.PublicOrigin is null)
+            return Unavailable(request.HttpContext.Response);
         if (!string.Equals(request.Headers.Origin, settings.PublicOrigin, StringComparison.Ordinal))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (!settings.StorageConfigured)
+            return Unavailable(request.HttpContext.Response);
         if (!request.HasJsonContentType())
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         if (request.ContentLength > MaxRequestBytes)
@@ -115,13 +119,14 @@ internal static class FeedbackEndpoints
         catch (Exception error) when (IsStorageFailure(error))
         {
             loggers.CreateLogger("Feedback").LogWarning("Feedback storage is unavailable.");
-            return StorageUnavailable(request.HttpContext.Response);
+            return Unavailable(request.HttpContext.Response);
         }
     }
 
     private static async Task<IResult> ReadInbox(HttpRequest request, FeedbackSettings settings, FeedbackDbContext db,
         ILoggerFactory loggers, CancellationToken cancellationToken)
     {
+        if (!settings.StorageConfigured) return Unavailable(request.HttpContext.Response);
         var page = 1;
         if (request.Query.TryGetValue("page", out var value) && (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out page) ||
             page < 1 || page >= int.MaxValue / PageSize)) return Results.BadRequest();
@@ -135,7 +140,7 @@ internal static class FeedbackEndpoints
         catch (Exception error) when (IsStorageFailure(error))
         {
             loggers.CreateLogger("Feedback").LogWarning("Feedback inbox storage is unavailable.");
-            return StorageUnavailable(request.HttpContext.Response);
+            return Unavailable(request.HttpContext.Response);
         }
 
         var html = new StringBuilder("""
@@ -145,7 +150,7 @@ internal static class FeedbackEndpoints
             article{border-top:1px solid #b5c5c2;padding:1rem 0;overflow-wrap:anywhere}.message{white-space:pre-wrap}</style>
             <main><h1>Feedback inbox</h1>
             """);
-        if (settings.Smtp is null) html.Append("<p>Notifications are queued until the SMTP relay is configured.</p>");
+        if (settings.Smtp is null) html.Append("<p>Notifications are queued until delivery is configured.</p>");
         if (rows.Count == 0) html.Append("<p>No submissions on this page.</p>");
         foreach (var row in rows.Take(PageSize))
         {
@@ -174,7 +179,7 @@ internal static class FeedbackEndpoints
         return error is DbException or TimeoutException;
     }
 
-    private static IResult StorageUnavailable(HttpResponse response)
+    internal static IResult Unavailable(HttpResponse response)
     {
         response.Headers.RetryAfter = "30";
         return Results.Text("Feedback is temporarily unavailable. Please try again later.",

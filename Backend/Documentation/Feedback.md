@@ -2,19 +2,18 @@
 
 The footer posts to `POST /api/feedback` on the planner origin. A `204` confirms the SQL commit or an identical retry. `GET /api/feedback/owner/inbox` is a standalone, paginated HTML inbox with no analytics or external assets. Sign in with the username `owner` and the separate owner credential. Enter it in the browser prompt over HTTPS and use a private browser session on a shared machine.
 
-## Provision before enabling the footer in production
+## Provision before deploying the footer to production
 
 The Azure pipeline publishes the static frontend to an IIS webroot with `robocopy /MIR`. Provision the ASP.NET Core API as a separately managed service outside that webroot. Keep the API listener private behind the same-origin proxy. Validate the proxy and service in a non-production environment before approving a merge, since the master pipeline deploys the footer.
 
-Supply these settings from the service's protected configuration. `__` represents the section separator in environment variables.
+The backend registers both routes at startup. Without a configured planner origin and dedicated feedback SQL connection, the submission route returns a retryable `503`. The inbox returns a retryable `503` when the service has no owner credential configured or when an authenticated owner cannot reach storage. The rest of the API can start without feedback settings. Supply these settings from the service's protected configuration. `__` represents the section separator in environment variables.
 
 | Setting | Value |
 | --- | --- |
-| `Feedback__Enabled` | `true` enables the feedback routes and, when configured, the notification worker. The default is disabled. |
 | `Feedback__PublicOrigin` | Canonical planner origin, e.g. `https://planner.example.test`. Use HTTPS with the exact public host and no trailing slash or path. |
-| `Feedback__OwnerPassword` | Owner-only Base64URL secret generated from 32 random bytes with no padding (43 characters). Rotate via protected configuration and restart the backend. |
-| `ConnectionStrings__Feedback` | SQL Server connection with encrypted transport and certificate validation. Use a private feedback database and a restricted runtime identity that can read, insert and update `dbo.FeedbackSubmissions`. |
-| `Feedback__Smtp__Host` | Owner-approved existing SMTP relay. Omit the entire SMTP section to queue notifications until the relay is provisioned. |
+| `Feedback__OwnerPassword` | Owner-only Base64URL secret generated from 32 random bytes with no padding (43 characters). Required for the inbox and notification delivery. Rotate via protected configuration and restart the backend. |
+| `ConnectionStrings__Feedback` | SQL Server connection with an explicit server and database name, encrypted transport and certificate validation. Use a private feedback database and a restricted runtime identity that can read, insert and update `dbo.FeedbackSubmissions`. |
+| `Feedback__Smtp__Host` | Owner-approved existing SMTP relay. Feedback stays queued while relay settings are absent, incomplete or invalid. |
 | `Feedback__Smtp__Port` | STARTTLS relay port, default `587`. |
 | `Feedback__Smtp__StartTls` | `true` by default. `false` is accepted only for a loopback sink in Development. Use STARTTLS for the relay. |
 | `Feedback__Smtp__From` | Relay-authorized sender address. |
@@ -45,4 +44,4 @@ node --test Backend/Tests/feedback.test.mjs
 npm run test:e2e --workspace Frontend -- feedback.spec.ts --reporter=list
 ```
 
-For interactive local testing, set `Feedback__PublicOrigin=http://localhost:5173` (or the exact local Vite origin), use a disposable LocalDB database and a loopback SMTP sink, then start the backend using its HTTPS launch profile on port `60471`. Start Vite from the root with `npm run dev --workspace Frontend`. Vite proxies `/api` to that backend listener.
+For interactive local testing, set `Feedback__PublicOrigin=http://localhost:5173` (or the exact local Vite origin) and point `ConnectionStrings__Feedback` at a disposable, migrated LocalDB database. Set an owner credential to open the inbox, and configure a loopback SMTP sink only when testing delivery. Start the backend using its HTTPS launch profile on port `60471`. Start Vite from the root with `npm run dev --workspace Frontend`. Vite proxies `/api` to that backend listener.

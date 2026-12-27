@@ -8,7 +8,8 @@ public sealed class FeedbackDbContextFactory : IDesignTimeDbContextFactory<Feedb
     public FeedbackDbContext CreateDbContext(string[] args)
     {
         var builder = new DbContextOptionsBuilder<FeedbackDbContext>();
-        FeedbackDbContext.Configure(builder, Environment.GetEnvironmentVariable("ConnectionStrings__Feedback") ?? "");
+        var connection = FeedbackDbContext.ReadConnectionString(Environment.GetEnvironmentVariable("ConnectionStrings__Feedback"));
+        FeedbackDbContext.Configure(builder, connection);
         return new FeedbackDbContext(builder.Options);
     }
 }
