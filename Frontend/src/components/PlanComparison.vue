@@ -58,6 +58,7 @@ import { computed, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useLocaleStore } from '../store/locale';
 import { formatCurrency, formatPercentage } from '../utils/formatters';
+import { findFirstCashShortfall } from '../utils/calculations/financialPlanOrchestrator';
 import type { FinancialProfile, YearlyWealth } from '../utils/models/FinancialTypes';
 
 const props = defineProps<{ profile: FinancialProfile; projection: YearlyWealth[]; blocked: boolean }>();
@@ -94,11 +95,11 @@ function pin() {
   baseline.value = { profile: props.profile, projection: props.projection };
 }
 
+// Same definition of "first shortfall" as the retire-at-62-or-65 comparison, so the two cannot disagree.
 function firstShortfall({ projection, profile }: Scenario) {
-  const first = projection.find(row => (row.fundingShortfall ?? 0) >= 0.5);
+  const first = findFirstCashShortfall(projection, profile);
   if (!first) return t('planner.comparison.no_shortfall');
-  const amount = (first.fundingShortfall ?? 0) / (1 + profile.cpiGrowthRate) ** (first.age - profile.currentAge);
-  return t('planner.comparison.shortfall_at', { age: first.age, amount: fmt(amount) });
+  return t('planner.comparison.shortfall_at', { age: first.age, amount: fmt(first.amountToday) });
 }
 
 function wealthAtCheckpoint({ projection }: Scenario) {
