@@ -14,12 +14,15 @@ const database = `FinancialPlannerFeedbackTest_${randomUUID().replaceAll('-', ''
 const origin = 'https://planner.example.test';
 const ownerPassword = randomBytes(32).toString('base64url');
 const owner = `Basic ${Buffer.from(`owner:${ownerPassword}`).toString('base64')}`;
-const env = {
-  ...process.env,
+const baseEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(feedback(__|:)|connectionstrings(__|:)feedback$)/i.test(key))),
   ASPNETCORE_ENVIRONMENT: 'Development',
   DOTNET_ENVIRONMENT: 'Development',
+  'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information',
+};
+const env = {
+  ...baseEnv,
   ConnectionStrings__Feedback: `Server=(localdb)\\MSSQLLocalDB;Database=${database};Integrated Security=true;TrustServerCertificate=true`,
-  Feedback__Enabled: 'true',
   Feedback__PublicOrigin: origin,
   Feedback__OwnerPassword: ownerPassword,
   Feedback__UseLoopbackForwardedFor: 'true',
@@ -29,7 +32,6 @@ const env = {
   Feedback__Smtp__StartTls: 'false',
   Feedback__Smtp__Username: '',
   Feedback__Smtp__Password: '',
-  'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information',
 };
 const inbox = '/api/feedback/owner/inbox';
 const messages = [];
@@ -131,6 +133,20 @@ function openInbox(authorization = owner) {
   return http(inbox, { headers: { Authorization: authorization } });
 }
 
+function assertUnavailable(reply) {
+  assert.equal(reply.status, 503);
+  assert.equal(reply.headers['cache-control'], 'no-store');
+  assert.equal(reply.headers['referrer-policy'], 'no-referrer');
+  assert.equal(reply.headers['retry-after'], '30');
+  assert.equal(reply.body, 'Feedback is temporarily unavailable. Please try again later.');
+}
+
+function runDatabaseCommand(settings, action, ...args) {
+  execFileSync('dotnet', ['ef', 'database', action, '--context', 'FeedbackDbContext', '--no-build', ...args], {
+    cwd: backend, stdio: 'inherit', env: settings,
+  });
+}
+
 async function waitForInbox(predicate, timeoutMs, intervalMs) {
   const deadline = Date.now() + timeoutMs;
   do {
@@ -149,7 +165,7 @@ before(async () => {
   env.Feedback__Smtp__Port = String(smtp.address().port);
   execFileSync('dotnet', ['build', 'FinancialPlanner.Backend.csproj', '--nologo', '-v:q'], { cwd: backend, stdio: 'inherit', env });
   migrationAttempted = true;
-  execFileSync('dotnet', ['ef', 'database', 'update', '--context', 'FeedbackDbContext', '--no-build'], { cwd: backend, stdio: 'inherit', env });
+  runDatabaseCommand(env, 'update');
   await startApp();
 });
 
@@ -157,11 +173,7 @@ after(async () => {
   await stopApp();
   for (const socket of connections) socket.destroy();
   if (smtp.listening) await new Promise(resolve => smtp.close(resolve));
-  if (migrationAttempted) {
-    execFileSync('dotnet', ['ef', 'database', 'drop', '--context', 'FeedbackDbContext', '--no-build', '--force'], {
-      cwd: backend, stdio: 'inherit', env,
-    });
-  }
+  if (migrationAttempted) runDatabaseCommand(env, 'drop', '--force');
 });
 
 test('concurrent retries save once, inbox is private, and mail recovers after restart', { timeout: 125000 }, async () => {
@@ -247,9 +259,6 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
     DOTNET_ENVIRONMENT: 'Production',
     ConnectionStrings__Feedback: env.ConnectionStrings__Feedback.replace(database, outageDatabase),
   };
-  const ef = (action, ...args) => execFileSync('dotnet', ['ef', 'database', action, '--context', 'FeedbackDbContext', '--no-build', ...args], {
-    cwd: backend, stdio: 'inherit', env: settings,
-  });
   const payload = { submissionId: randomUUID(), message: 'Private outage retry', replyEmail: 'outage-reply@example.test' };
   let createAttempted = false;
   try {
@@ -258,16 +267,11 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
     const replies = await Promise.all([submit(payload), openInbox()]);
     assert.match(appOutput.slice(productionLogStart), /Hosting environment: Production/);
     assert.deepEqual(replies.map(reply => reply.status), [503, 503]);
-    for (const reply of replies) {
-      assert.equal(reply.headers['cache-control'], 'no-store');
-      assert.equal(reply.headers['referrer-policy'], 'no-referrer');
-      assert.match(reply.headers['retry-after'], /^\d+$/);
-      assert.equal(reply.body, 'Feedback is temporarily unavailable. Please try again later.');
-    }
+    for (const reply of replies) assertUnavailable(reply);
     assert.doesNotMatch(appOutput.slice(productionLogStart), /Private outage retry|outage-reply@example\.test/);
 
     createAttempted = true;
-    ef('update');
+    runDatabaseCommand(settings, 'update');
     const deadline = Date.now() + 20000;
     let retry;
     do {
@@ -284,6 +288,66 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
     assert.match(saved.body, /outage-reply@example\.test/);
   } finally {
     await stopApp();
-    if (createAttempted) ef('drop', '--force');
+    if (createAttempted) runDatabaseCommand(settings, 'drop', '--force');
+  }
+});
+
+test('Production starts and keeps feedback and legacy routes available without feedback settings', async () => {
+  await stopApp();
+  const settings = { ...baseEnv, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production' };
+  await startApp(settings);
+  const payload = { submissionId: randomUUID(), message: 'Draft during setup' };
+  assertUnavailable(await submit(payload));
+  const unconfiguredInbox = await http(inbox);
+  assertUnavailable(unconfiguredInbox);
+  assert.equal(unconfiguredInbox.headers['www-authenticate'], undefined);
+  const legacy = await http('/api/financialplan');
+  assert.equal(legacy.status, 401);
+  assert.match(legacy.headers['www-authenticate'], /^Bearer/);
+  assert.equal(legacy.headers['referrer-policy'], undefined);
+
+  await stopApp();
+  await startApp({ ...settings, Feedback__PublicOrigin: origin, Feedback__OwnerPassword: ownerPassword,
+    ConnectionStrings__Feedback: 'invalid feedback SQL connection string' });
+  assert.equal((await submit(payload, 'https://different.example.test')).status, 403);
+  assertUnavailable(await submit(payload));
+  assert.equal((await http(inbox)).status, 401);
+  assertUnavailable(await openInbox());
+});
+
+test('message-only feedback is saved with the origin and private SQL configured and an incomplete relay stays idle', async () => {
+  await stopApp();
+  const settings = {
+    ...baseEnv,
+    ConnectionStrings__Feedback: env.ConnectionStrings__Feedback.replace(database, `${database}_Setup`),
+    Feedback__PublicOrigin: origin,
+    Feedback__Smtp__Host: env.Feedback__Smtp__Host,
+    Feedback__Smtp__StartTls: 'false',
+    Feedback__Smtp__From: env.Feedback__Smtp__From,
+    Feedback__Smtp__Port: 'invalid port',
+  };
+  try {
+    runDatabaseCommand(settings, 'update');
+    await startApp(settings);
+    const payload = { submissionId: randomUUID(), message: 'Message-only setup check' };
+    assertUnavailable(await openInbox());
+    assert.equal((await submit(payload)).status, 204);
+    assert.equal((await submit(payload)).status, 204);
+
+    await stopApp();
+    const sinkAttempts = attempted;
+    await startApp({ ...settings, Feedback__OwnerPassword: ownerPassword });
+    const saved = await openInbox();
+    assert.equal(saved.status, 200);
+    assert.equal(saved.headers['cache-control'], 'no-store');
+    assert.equal(saved.body.match(/<article>/g)?.length, 1);
+    assert.match(saved.body, /Message-only setup check/);
+    assert.match(saved.body, /Notifications are queued until delivery is configured/);
+    assert.match(saved.body, /Notification: Queued/);
+    assert.doesNotMatch(saved.body, /Reply email:/);
+    assert.equal(attempted, sinkAttempts);
+  } finally {
+    await stopApp();
+    runDatabaseCommand(settings, 'drop', '--force');
   }
 });
