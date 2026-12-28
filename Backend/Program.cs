@@ -1,4 +1,5 @@
 using FinancialPlanner.Backend.Data;
+using FinancialPlanner.Backend.Feedback;
 using FinancialPlanner.Backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -66,7 +67,14 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
+var useLoopbackForwardedFor = bool.TryParse(builder.Configuration["Feedback:UseLoopbackForwardedFor"], out var forwardFromLoopback)
+    && forwardFromLoopback;
+builder.AddFeedback(useLoopbackForwardedFor);
+
 var app = builder.Build();
+
+if (useLoopbackForwardedFor) app.UseForwardedHeaders();
+app.Use(FeedbackFeature.ApplyPrivacyHeaders);
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -80,6 +88,9 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+app.UseRouting();
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
