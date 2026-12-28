@@ -4,7 +4,8 @@
       "commandName": "Project",
       "launchBrowser": true,
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Feedback__PublicOrigin": "http://localhost:5173"
       },
       "applicationUrl": "https://localhost:60471;http://localhost:60472"
     }
