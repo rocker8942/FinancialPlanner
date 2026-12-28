@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Install')][string]$PublishRoot,
     [Parameter(Mandatory = $true, ParameterSetName = 'Recover')][switch]$Recover,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Rollback')][guid]$Rollback,
     [Parameter(Mandatory = $true)][string]$SiteRoot,
     [Parameter(Mandatory = $true)][string]$StateRoot,
     [Parameter(Mandatory = $true)][string]$LegacyWebConfig,
@@ -10,6 +11,7 @@ param(
     [Parameter(Mandatory = $true)][ValidateRange(1,65535)][int]$ProbePort
 )
 $ErrorActionPreference = 'Stop'
+$isRollback = $PSCmdlet.ParameterSetName -eq 'Rollback'
 Add-Type -AssemblyName System.Net.Http
 
 function Get-Directory([string]$path) {
@@ -69,7 +71,7 @@ function Request-Site($port, $path, $method = 'GET') {
     $request.Headers.Host = $HostName
     $request.Headers.CacheControl = [Net.Http.Headers.CacheControlHeaderValue]::new()
     $request.Headers.CacheControl.NoCache = $true
-    if ($method -eq 'POST') { $request.Headers.Add('Origin', 'https://deployment-probe.invalid') }
+    if ($method -eq 'HEAD') { $request.Headers.Add('Origin', "https://$HostName") }
     try { $http.SendAsync($request).GetAwaiter().GetResult() }
     finally { $request.Dispose() }
 }
@@ -89,7 +91,7 @@ function Wait-Gated {
         catch { if ($attempt -eq 9) { throw }; Start-Sleep -Seconds 1 }
     }
 }
-function Assert-Healthy($port, $mode, $indexHash) {
+function Assert-Healthy($port, $mode, $indexHash, [bool]$checkReadiness = $false) {
     $response = Request-Site $port ''
     try {
         $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
@@ -107,18 +109,20 @@ function Assert-Healthy($port, $mode, $indexHash) {
             throw 'The planner entry asset failed its local IIS probe.'
         }
     } finally { $script.Dispose() }
-    $api = Request-Site $port 'api/feedback' 'POST'
+    if ($mode -eq 'combined' -and -not $checkReadiness) { return }
+    $method = if ($mode -eq 'combined') { 'HEAD' } else { 'POST' }
+    $api = Request-Site $port 'api/feedback' $method
     try {
         if ($mode -eq 'combined') {
-            if ([int]$api.StatusCode -ne 403 -or -not $api.Headers.CacheControl.NoStore) {
-                throw 'The feedback origin rejection failed its local IIS probe.'
+            if ([int]$api.StatusCode -ne 204 -or -not $api.Headers.CacheControl.NoStore) {
+                throw "Feedback readiness failed with HTTP $([int]$api.StatusCode) on the private binding."
             }
         } elseif ([int]$api.StatusCode -ne 404) { throw 'The legacy API deny rule failed its local IIS probe.' }
     } finally { $api.Dispose() }
 }
 function Wait-Healthy($port, $mode, $hash) {
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
-        try { Assert-Healthy $port $mode $hash; return }
+        try { Assert-Healthy $port $mode $hash $true; return }
         catch { if ($attempt -eq 9) { throw }; Start-Sleep -Seconds 1 }
     }
 }
@@ -162,25 +166,23 @@ function Restore-Release($journal, $transaction) {
     }
     foreach ($relative in @($journal.Prior | Where-Object { $_ -ne 'web.config' }) + @('web.config')) {
         $snapshot = Get-FilePath (Join-Path $transaction 'backup') $relative
+        $expected = $journal.PriorHashes.PSObject.Properties[$relative].Value
+        if ((Get-Hash $snapshot) -ne $expected) { throw "Snapshot checksum differs at $relative." }
         Copy-ManagedFile $snapshot $relative $transaction
-        if ((Get-Hash $snapshot) -ne (Get-Hash (Get-FilePath $site $relative))) { throw 'Recovery checksum differs.' }
+        if ($expected -ne (Get-Hash (Get-FilePath $site $relative))) { throw 'Recovery checksum differs.' }
     }
     Release-Offline $transaction
     Wait-Healthy $ProbePort $journal.Mode $journal.IndexHash
     Save-State $active @($journal.Active)
+    $journal | Add-Member -NotePropertyName Outcome -NotePropertyValue Restored -Force
+    Save-State $pending $journal
 }
-function Finish-Transaction($transaction, $mode, $hash) {
+function Open-VerifiedRelease($transaction) {
     Wait-Gated
     $ready = Join-Path $transaction ('validated-' + [guid]::NewGuid().ToString('N'))
-    [IO.File]::WriteAllText($ready, 'Retire release validated')
+    [IO.File]::WriteAllText($ready, [IO.Path]::GetFileName($transaction))
+    # This atomic rename is the commit. The next invocation archives the matching journal.
     [IO.File]::Move($ready, $permit)
-    try {
-        Wait-Healthy $IngressPort $mode $hash
-        [IO.File]::Move($pending, (Join-Path $transaction 'completed.json'))
-    } catch {
-        Park-File $permit $transaction
-        throw
-    }
 }
 
 if ($IngressPort -eq $ProbePort -or $HostName -notmatch '^[a-zA-Z0-9.-]+$') { throw 'Provide distinct local IIS ports and a planner host name.' }
@@ -198,12 +200,21 @@ $handler.AllowAutoRedirect = $false
 $http = [Net.Http.HttpClient]::new($handler)
 $http.Timeout = [TimeSpan]::FromSeconds(5)
 try {
+    if (Test-Path -LiteralPath $pending) {
+        $saved = Get-Content -LiteralPath $pending -Raw | ConvertFrom-Json
+        $savedId = ([guid]$saved.Id).ToString('N')
+        if ([IO.File]::Exists($permit) -and [IO.File]::ReadAllText($permit) -ceq $savedId) {
+            $archive = if ($saved.Outcome -eq 'Restored') { 'recovered.json' } else { 'completed.json' }
+            [IO.File]::Move($pending, (Join-Path (Join-Path $state $savedId) $archive))
+            if ($Recover) { Write-Host 'Activation was already committed.'; return }
+        }
+    }
     if ($Recover) {
         $journal = Get-Content -LiteralPath $pending -Raw | ConvertFrom-Json
         $transaction = Join-Path $state ([guid]$journal.Id).ToString('N')
         if (Test-Path -LiteralPath $permit) { Park-File $permit $transaction }
         Restore-Release $journal $transaction
-        Finish-Transaction $transaction $journal.Mode $journal.IndexHash
+        Open-VerifiedRelease $transaction
         Write-Host 'Previous release restored, verified and reopened.'
         return
     }
@@ -211,16 +222,38 @@ try {
     if ((Test-Path -LiteralPath $pending) -or (Test-Path -LiteralPath $offline) -or -not (Test-Path -LiteralPath $permit -PathType Leaf)) {
         throw 'A pending recovery, maintenance marker or unconfigured traffic gate blocks deployment.'
     }
-    $source = Get-Directory $PublishRoot
+    $targetMode = 'combined'
+    if ($isRollback) {
+        $snapshotTransaction = Get-FilePath $state $Rollback.ToString('N')
+        $completed = Get-Content -LiteralPath (Join-Path $snapshotTransaction 'completed.json') -Raw | ConvertFrom-Json
+        $source = Get-Directory (Join-Path $snapshotTransaction 'backup')
+        $targetMode = $completed.Mode
+    } else {
+        $source = Get-Directory $PublishRoot
+        Assert-Separate $state $source
+    }
     Assert-Separate $site $source
-    Assert-Separate $state $source
     $next = @{}
     foreach ($file in (Get-ChildItem -LiteralPath $source -Recurse -File -Force)) {
         $relative = $file.FullName.Substring($source.Length + 1)
         $next[$relative] = Get-Hash (Get-FilePath $source $relative)
     }
-    foreach ($required in @('web.config','FinancialPlanner.Backend.dll','wwwroot\index.html','wwwroot\404.html')) {
+    $requiredPaths = if ($targetMode -eq 'legacy') { 'web.config' }
+        else { 'web.config','FinancialPlanner.Backend.dll','wwwroot\index.html','wwwroot\404.html' }
+    foreach ($required in $requiredPaths) {
         if (-not $next.ContainsKey($required)) { throw "The artifact is missing $required." }
+    }
+    $targetHash = $next['wwwroot\index.html']
+    if ($isRollback) {
+        if ($targetMode -notin @('legacy', 'combined') -or $next.Count -ne $completed.Prior.Count) {
+            throw 'The completed snapshot inventory is invalid.'
+        }
+        foreach ($relative in $completed.Prior) {
+            if ($next[$relative] -ne $completed.PriorHashes.PSObject.Properties[$relative].Value) {
+                throw "The completed snapshot checksum differs at $relative."
+            }
+        }
+        $targetHash = $completed.IndexHash
     }
     $previous = @{}
     $record = @()
@@ -255,21 +288,24 @@ try {
     }
 
     $oldHash = Get-Hash (Get-FilePath $site $index)
-    Assert-Healthy $IngressPort $mode $oldHash
-    Assert-Healthy $ProbePort $mode $oldHash
+    if (-not $isRollback) {
+        Assert-Healthy $IngressPort $mode $oldHash
+        Assert-Healthy $ProbePort $mode $oldHash
+    }
     $id = [guid]::NewGuid().ToString('N')
     $transaction = Join-Path $state $id
     $backup = Join-Path $transaction 'backup'
     foreach ($relative in $previous.Keys) {
         Copy-File (Get-FilePath $site $relative) (Get-FilePath $backup $relative)
     }
-    $journal = @{ Id = $id; Mode = $mode; IndexHash = $oldHash; Prior = @($previous.Keys); Next = @($next.Keys); Active = @($record | Where-Object { $_ }) }
+    $journal = @{ Id = $id; Mode = $mode; IndexHash = $oldHash; Prior = @($previous.Keys); PriorHashes = $previous; Next = @($next.Keys); Active = @($record | Where-Object { $_ }) }
     Save-State $pending $journal
+    $journal = Get-Content -LiteralPath $pending -Raw | ConvertFrom-Json
     Park-File $permit $transaction
 
     try {
         Wait-Gated
-        Assert-Healthy $ProbePort $mode $oldHash
+        if (-not $isRollback) { Assert-Healthy $ProbePort $mode $oldHash }
         if ($mode -eq 'combined') { Set-Offline $transaction }
         foreach ($relative in @($next.Keys | Where-Object { $_ -ne 'web.config' }) + @('web.config')) {
             $target = Get-FilePath $site $relative
@@ -280,18 +316,22 @@ try {
             Park-File (Get-FilePath $site $relative) $transaction
         }
         if ($mode -eq 'combined') { Release-Offline $transaction }
-        Wait-Healthy $ProbePort 'combined' $next['wwwroot\index.html']
-        Save-State $active @($next.Keys | ForEach-Object { @{ Path = $_; Hash = $next[$_] } })
-        Finish-Transaction $transaction 'combined' $next['wwwroot\index.html']
-        Write-Host "Validated IIS install by $([Security.Principal.WindowsIdentity]::GetCurrent().Name)."
+        Wait-Healthy $ProbePort $targetMode $targetHash
+        $installed = @()
+        if ($targetMode -eq 'combined') {
+            $installed = @($next.Keys | ForEach-Object { @{ Path = $_; Hash = $next[$_] } })
+        }
+        Save-State $active $installed
+        Open-VerifiedRelease $transaction
     } catch {
         $failure = $_
         try {
             Restore-Release $journal $transaction
-            Finish-Transaction $transaction $journal.Mode $journal.IndexHash
+            Open-VerifiedRelease $transaction
         } catch { throw "Deployment and recovery failed. Keep the traffic gate closed and run recovery after investigating. $($_.Exception.Message)" }
         throw "Deployment failed and the verified previous release was restored. $($failure.Exception.Message)"
     }
+    Write-Host "Activated verified IIS release. Transaction $id."
 } finally {
     $http.Dispose()
     $lock.Dispose()

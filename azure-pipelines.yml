@@ -87,8 +87,20 @@ stages:
                     targetType: inline
                     script: |
                       if ($env:RETIRE_PROMOTION_ENABLED -cne 'true' -or
+                          $env:RETIRE_LEGACY_DRAINED -cne 'true' -or
+                          $env:RETIRE_LEGACY_PATH -cne '?:\RetireLegacyDisabled' -or
                           $env:RETIRE_INGRESS_PORT -notmatch '^\d+$' -or $env:RETIRE_PROBE_PORT -notmatch '^\d+$') {
-                        throw 'Provision and verify the Retire IIS traffic gate before enabling promotion.'
+                        throw 'Drain legacy runs and verify the Retire IIS gate before enabling promotion.'
+                      }
+                      if (-not $env:SYSTEM_ACCESSTOKEN) { throw 'The job needs read access to pipeline runs.' }
+                      $base = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/build/builds"
+                      $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
+                      foreach ($status in @('notStarted', 'inProgress', 'cancelling', 'postponed')) {
+                        $uri = $base + "?definitions=$($env:SYSTEM_DEFINITIONID)&branchName=refs%2Fheads%2Fmaster&statusFilter=$status" + '&$top=2&api-version=7.1'
+                        $runs = Invoke-RestMethod -Uri $uri -Headers $headers -ErrorAction Stop
+                        if ($null -eq $runs.count -or ($runs.value | Where-Object { $_.id -ne [int]$env:BUILD_BUILDID })) {
+                          throw 'A second master run may still deploy Retire. Drain it before promotion.'
+                        }
                       }
                       if ([IO.Path]::GetFullPath($env:RETIRE_SITE_ROOT).TrimEnd('\') -ne 'C:\Websites\Retire') {
                         throw 'The configured target must be the existing Retire IIS root.'
@@ -120,7 +132,10 @@ stages:
                       }
                       & "$(Build.SourcesDirectory)\deploy\Install-IisSite.ps1" @deployment
                   env:
-                    RETIRE_SITE_ROOT: $(IIS_FRONTEND_PATH)
+                    RETIRE_SITE_ROOT: $(RetireSiteRoot)
+                    RETIRE_LEGACY_PATH: $(IIS_FRONTEND_PATH)
                     RETIRE_PROMOTION_ENABLED: $(RetirePromotionEnabled)
+                    RETIRE_LEGACY_DRAINED: $(RetireLegacyDrained)
                     RETIRE_INGRESS_PORT: $(RetireIngressPort)
                     RETIRE_PROBE_PORT: $(RetireProbePort)
+                    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
