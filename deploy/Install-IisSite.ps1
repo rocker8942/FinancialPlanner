@@ -200,12 +200,14 @@ $handler.AllowAutoRedirect = $false
 $http = [Net.Http.HttpClient]::new($handler)
 $http.Timeout = [TimeSpan]::FromSeconds(5)
 try {
+    $committedArchive = $null
     if (Test-Path -LiteralPath $pending) {
         $saved = Get-Content -LiteralPath $pending -Raw | ConvertFrom-Json
         $savedId = ([guid]$saved.Id).ToString('N')
         if ([IO.File]::Exists($permit) -and [IO.File]::ReadAllText($permit) -ceq $savedId) {
             $archive = if ($saved.Outcome -eq 'Restored') { 'recovered.json' } else { 'completed.json' }
-            [IO.File]::Move($pending, (Join-Path (Join-Path $state $savedId) $archive))
+            $committedArchive = Join-Path (Join-Path $state $savedId) $archive
+            if ($Recover -or $isRollback) { [IO.File]::Move($pending, $committedArchive) }
             if ($Recover) { Write-Host 'Activation was already committed.'; return }
         }
     }
@@ -219,7 +221,8 @@ try {
         return
     }
 
-    if ((Test-Path -LiteralPath $pending) -or (Test-Path -LiteralPath $offline) -or -not (Test-Path -LiteralPath $permit -PathType Leaf)) {
+    if (((Test-Path -LiteralPath $pending) -and -not $committedArchive) -or
+        (Test-Path -LiteralPath $offline) -or -not (Test-Path -LiteralPath $permit -PathType Leaf)) {
         throw 'A pending recovery, maintenance marker or unconfigured traffic gate blocks deployment.'
     }
     $targetMode = 'combined'
@@ -290,7 +293,8 @@ try {
     $oldHash = Get-Hash (Get-FilePath $site $index)
     if (-not $isRollback) {
         Assert-Healthy $IngressPort $mode $oldHash
-        Assert-Healthy $ProbePort $mode $oldHash
+        Assert-Healthy $ProbePort $mode $oldHash $true
+        if ($committedArchive) { [IO.File]::Move($pending, $committedArchive) }
     }
     $id = [guid]::NewGuid().ToString('N')
     $transaction = Join-Path $state $id
