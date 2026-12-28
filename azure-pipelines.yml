@@ -13,10 +13,10 @@ variables:
 
 stages:
   - stage: CI
-    displayName: 'Build Frontend'
+    displayName: 'Build FinancialPlanner'
     jobs:
       - job: Build
-        displayName: 'npm ci + tests + build'
+        displayName: 'Test and package IIS site'
         pool:
           vmImage: 'windows-latest'
         steps:
@@ -36,60 +36,76 @@ stages:
           - script: npm run build --workspace Frontend
             displayName: 'Build (type-check + Vite)'
 
-          - powershell: |
-              $source = (Get-FileHash -LiteralPath 'Frontend/public/web.config').Hash
-              $packaged = (Get-FileHash -LiteralPath 'Frontend/dist/web.config').Hash
-              if ($source -ne $packaged) {
-                throw 'The packaged web.config differs from Frontend/public/web.config.'
-              }
-              if (-not (Test-Path -LiteralPath 'Frontend/dist/404.html' -PathType Leaf)) {
-                throw 'The custom 404 page is missing from the frontend artifact.'
-              }
-              if (Get-ChildItem -LiteralPath 'Frontend/dist' -Recurse -File -Filter '*.map') {
-                throw 'The frontend artifact contains source maps.'
-              }
-            displayName: 'Verify frontend hosting artifact'
+          - task: UseDotNet@2
+            displayName: 'Use .NET 8 SDK'
+            inputs:
+              packageType: sdk
+              version: '8.0.x'
 
-          - publish: Frontend/dist
-            artifact: frontend-dist
-            displayName: 'Publish dist artifact'
+          - script: dotnet publish Backend/FinancialPlanner.Backend.csproj --configuration Release --no-self-contained -p:UseAppHost=false --output "$(Build.ArtifactStagingDirectory)/iis-site"
+            displayName: 'Publish ASP.NET Core host'
+
+          - task: PowerShell@2
+            displayName: 'Stage Vue and inspect the IIS package'
+            inputs:
+              filePath: 'deploy/Stage-IisSite.ps1'
+              arguments: '-FrontendDist Frontend/dist -PublishRoot "$(Build.ArtifactStagingDirectory)/iis-site"'
+
+          - script: node Backend/Tests/iis-site-smoke.mjs "$(Build.ArtifactStagingDirectory)/iis-site"
+            displayName: 'Smoke test the published host'
+
+          - publish: $(Build.ArtifactStagingDirectory)/iis-site
+            artifact: iis-site
+            displayName: 'Publish the combined IIS site'
 
   - stage: CD
     displayName: 'Deploy to IIS'
     dependsOn: CI
-    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'), ne(variables['Build.Reason'], 'PullRequest'))
+    lockBehavior: runLatest
     jobs:
       - deployment: Deploy
-        displayName: 'Copy dist to IIS'
+        displayName: 'Install the combined site'
         pool:
           name: Joe-Metabox          # self-hosted agent on the IIS server
         environment: production
+        workspace:
+          clean: all
         strategy:
           runOnce:
             deploy:
               steps:
+                - checkout: self
+                - download: none
                 - download: current
-                  artifact: frontend-dist
-                  displayName: 'Download frontend-dist artifact'
+                  artifact: iis-site
+                  displayName: 'Download the combined IIS site'
 
                 - task: PowerShell@2
-                  displayName: 'Deploy frontend to IIS webroot'
+                  displayName: 'Install into the existing Retire IIS root'
                   inputs:
                     targetType: inline
                     script: |
-                      $src  = "$(Pipeline.Workspace)\frontend-dist"
-                      $dest = "$(IIS_FRONTEND_PATH)"
-
-                      if (-not (Test-Path $dest)) {
-                        New-Item -ItemType Directory -Path $dest | Out-Null
+                      if ([IO.Path]::GetFullPath($env:RETIRE_SITE_ROOT).TrimEnd('\') -ne 'C:\Websites\Retire') {
+                        throw 'The configured target must be the existing Retire IIS root.'
                       }
-
-                      Write-Host "Copying frontend artifact to IIS"
-                      robocopy $src $dest /MIR /NJH /NJS /NFL /NDL
-                      # robocopy exit codes 0-7 are success
-                      if ($LASTEXITCODE -gt 7) {
-                        Write-Error "robocopy failed with exit code $LASTEXITCODE"
-                        exit 1
+                      $programFiles64 = $env:ProgramW6432
+                      $dotnet = Join-Path $programFiles64 'dotnet\dotnet.exe'
+                      $ancm = Join-Path $programFiles64 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
+                      if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf) -or
+                          -not (Test-Path -LiteralPath $ancm -PathType Leaf)) {
+                        throw 'Install the x64 .NET 8 IIS Hosting Bundle before deploying Retire.'
                       }
-                      Write-Host "Deploy complete."
-                      exit 0
+                      $runtimes = & $dotnet --list-runtimes
+                      if ($LASTEXITCODE -ne 0 -or -not ($runtimes -match '^Microsoft.AspNetCore.App 8\.0\.') -or
+                          -not ($runtimes -match '^Microsoft.NETCore.App 8\.0\.')) {
+                        throw 'The x64 ASP.NET Core and .NET 8 runtimes are required on the IIS server.'
+                      }
+                      $deployment = @{
+                        PublishRoot = "$(Pipeline.Workspace)\iis-site"
+                        SiteRoot = $env:RETIRE_SITE_ROOT
+                        LegacyWebConfig = "$(Build.SourcesDirectory)\Frontend\public\web.config"
+                      }
+                      & "$(Build.SourcesDirectory)\deploy\Install-IisSite.ps1" @deployment
+                  env:
+                    RETIRE_SITE_ROOT: $(IIS_FRONTEND_PATH)
