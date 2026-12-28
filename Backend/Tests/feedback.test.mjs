@@ -1,7 +1,7 @@
 // Exercises the deployed entry point, SQL Server migration, and a loopback SMTP sink.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:https';
@@ -14,8 +14,7 @@ const backend = fileURLToPath(new URL('../', import.meta.url));
 const database = `FinancialPlannerFeedbackTest_${randomUUID().replaceAll('-', '')}`;
 const previousAppMigration = '20250719120847_AddSuperannuationFields';
 const origin = 'https://planner.example.test';
-const ownerPassword = randomBytes(32).toString('base64url');
-const owner = `Basic ${Buffer.from(`owner:${ownerPassword}`).toString('base64')}`;
+const removedInboxPath = '/api/feedback/owner/inbox';
 const baseEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(feedback(__|:)|connectionstrings(__|:)(defaultconnection|feedback)$)/i.test(key))),
   ASPNETCORE_ENVIRONMENT: 'Development',
@@ -27,7 +26,6 @@ const env = {
   ...baseEnv,
   ConnectionStrings__DefaultConnection: `Server=(localdb)\\MSSQLLocalDB;Database=${database};Integrated Security=true;TrustServerCertificate=true`,
   Feedback__PublicOrigin: origin,
-  Feedback__OwnerPassword: ownerPassword,
   Feedback__UseLoopbackForwardedFor: 'true',
   Feedback__Smtp__Host: '127.0.0.1',
   Feedback__Smtp__From: 'planner-from@example.test',
@@ -36,7 +34,6 @@ const env = {
   Feedback__Smtp__Username: '',
   Feedback__Smtp__Password: '',
 };
-const inbox = '/api/feedback/owner/inbox';
 const messages = [];
 const recipients = [];
 const connections = new Set();
@@ -139,16 +136,36 @@ function postJson(path, payload) {
   return http(path, { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
 }
 
-function openInbox(authorization = owner) {
-  return http(inbox, { headers: { Authorization: authorization } });
-}
-
 function assertUnavailable(reply) {
   assert.equal(reply.status, 503);
   assert.equal(reply.headers['cache-control'], 'no-store');
   assert.equal(reply.headers['referrer-policy'], 'no-referrer');
   assert.equal(reply.headers['retry-after'], '30');
   assert.equal(reply.body, 'Feedback is temporarily unavailable. Please try again later.');
+}
+
+function assertInboxRemoved(reply) {
+  assert.equal(reply.status, 404);
+  assert.equal(reply.headers['www-authenticate'], undefined);
+  assert.equal(reply.headers['cache-control'], 'no-store');
+  assert.equal(reply.body, '');
+}
+
+// Undoes quoted-printable soft breaks and =XX escapes, splits headers from the body,
+// and removes the final line break the SMTP writer appends before the DATA terminator.
+function decodeMail(raw) {
+  const decoded = raw.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const split = decoded.indexOf('\r\n\r\n');
+  return { headers: decoded.slice(0, split), body: decoded.slice(split + 4).replace(/\r\n$/, '') };
+}
+
+async function waitForSink(predicate, timeoutMs, intervalMs) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    if (predicate()) return;
+    await delay(intervalMs);
+  } while (Date.now() < deadline);
+  assert.fail(`The SMTP sink did not reach the expected state.\n${appOutput}`);
 }
 
 function runDatabaseCommand(settings, action, ...args) {
@@ -163,16 +180,6 @@ function querySql(catalog, statement) {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr + result.stdout);
   return result.stdout.trim();
-}
-
-async function waitForInbox(predicate, timeoutMs, intervalMs) {
-  const deadline = Date.now() + timeoutMs;
-  do {
-    const result = await openInbox();
-    if (predicate(result)) return result;
-    await delay(intervalMs);
-  } while (Date.now() < deadline);
-  assert.fail(`Inbox did not reach the expected state.\n${appOutput}`);
 }
 
 before(async () => {
@@ -194,44 +201,35 @@ after(async () => {
   if (migrationAttempted) runDatabaseCommand(env, 'drop', '--force');
 });
 
-test('concurrent retries save once, inbox is private, and mail recovers after restart', { timeout: 125000 }, async () => {
+test('concurrent retries save once, mail carries the feedback text, and delivery recovers after restart', { timeout: 125000 }, async () => {
   rejectNextMessage = true;
-  const payload = { submissionId: randomUUID(), message: 'Private feedback <script>example</script>', replyEmail: 'visitor@example.test' };
+  const payload = { submissionId: randomUUID(), message: 'Line one\nPrivate feedback <script>example</script>', replyEmail: 'visitor@example.test' };
   const responses = await Promise.all(Array.from({ length: 4 }, () => submit(payload)));
   assert.deepEqual(responses.map(res => res.status), [204, 204, 204, 204]);
   assert.ok(responses.every(res => res.headers['cache-control'] === 'no-store' && res.body === ''));
   assert.equal((await submit({ ...payload, message: 'Different payload' })).status, 409);
   assert.equal((await http('/api/feedback')).status, 405);
 
-  const anonymous = await http(inbox);
-  assert.equal(anonymous.status, 401);
-  assert.match(anonymous.headers['www-authenticate'], /^Basic /);
-  assert.equal(anonymous.headers['cache-control'], 'no-store');
-  assert.doesNotMatch(anonymous.body, /Private feedback|visitor@example\.test/);
-  assert.equal((await openInbox('Basic ' + Buffer.from('other:' + ownerPassword).toString('base64'))).status, 401);
-  assert.equal((await openInbox('Bearer public-account-token')).status, 401);
+  const removedInbox = await http(removedInboxPath);
+  assertInboxRemoved(removedInbox);
 
-  const retained = await waitForInbox(res => res.status === 200 && res.body.includes('Pending retry'), 22000, 2000);
-  assert.equal(retained.headers['cache-control'], 'no-store');
-  assert.equal(retained.headers['referrer-policy'], 'no-referrer');
-  assert.equal(retained.body.match(/Private feedback/g)?.length, 1);
-  assert.match(retained.body, /Private feedback &lt;script&gt;example&lt;\/script&gt;/);
-  assert.match(retained.body, /visitor@example\.test/);
-  assert.match(retained.body, /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/);
+  await waitForSink(() => attempted >= 1, 22000, 2000);
   assert.equal(messages.length, 0);
 
   await stopApp();
   await startApp();
   assert.equal((await submit(payload)).status, 204);
-  const recovered = await waitForInbox(res => res.status === 200 && res.body.includes('Sent to relay'), 88000, 4000);
-  assert.equal(recovered.body.match(/Private feedback/g)?.length, 1);
+  await waitForSink(() => messages.length >= 1, 88000, 4000);
   assert.equal(attempted, 2);
   assert.equal(messages.length, 1);
   assert.ok(recipients.every(line => /<planner-owner@example\.test>/i.test(line)));
-  const decodedMail = messages[0].replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  assert.match(decodedMail, /New FinancialPlanner feedback/);
-  assert.match(decodedMail, /https:\/\/planner\.example\.test\/api\/feedback\/owner\/inbox/);
-  assert.doesNotMatch(decodedMail, /Private feedback|visitor@example\.test/);
+  const mail = decodeMail(messages[0]);
+  assert.match(mail.headers, /^Subject: New FinancialPlanner feedback\r$/m);
+  assert.match(mail.headers, /^From: planner-from@example\.test\r$/m);
+  assert.match(mail.headers, /^To: planner-owner@example\.test\r$/m);
+  assert.match(mail.headers, /^Reply-To: visitor@example\.test\r$/m);
+  assert.equal(mail.body, 'Line one\r\nPrivate feedback <script>example</script>\r\n\r\nReply to: visitor@example.test');
+  assert.doesNotMatch(messages[0], /planner\.example\.test/);
   assert.doesNotMatch(appOutput, /Private feedback|visitor@example\.test/);
 });
 
@@ -255,8 +253,6 @@ test('input limits, origin checks and per-client throttling fail without echoing
   assert.equal(throttled.status, 429);
   assert.equal(throttled.headers['cache-control'], 'no-store');
   assert.equal(throttled.body, '');
-  const html = (await openInbox()).body;
-  assert.doesNotMatch(html, /Cross-origin text|never_echo_this_plan_value|Extra attempt/);
   assert.doesNotMatch(appOutput, /never_echo_this_plan_value/);
 
   // Requests above one client's allowance do not drain the shared budget.
@@ -280,13 +276,14 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
   };
   const payload = { submissionId: randomUUID(), message: 'Private outage retry', replyEmail: 'outage-reply@example.test' };
   let createAttempted = false;
+  const attemptsBefore = attempted;
   try {
     const productionLogStart = appOutput.length;
     await startApp(settings);
-    const replies = await Promise.all([submit(payload), openInbox()]);
+    const replies = [await submit(payload), await http(removedInboxPath)];
     assert.match(appOutput.slice(productionLogStart), /Hosting environment: Production/);
-    assert.deepEqual(replies.map(reply => reply.status), [503, 503]);
-    for (const reply of replies) assertUnavailable(reply);
+    assertUnavailable(replies[0]);
+    assertInboxRemoved(replies[1]);
     assert.doesNotMatch(appOutput.slice(productionLogStart), /Private outage retry|outage-reply@example\.test/);
 
     createAttempted = true;
@@ -300,11 +297,10 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
     } while (Date.now() < deadline);
     assert.equal(retry.status, 204);
     assert.equal((await submit(payload)).status, 204);
-    const saved = await openInbox();
-    assert.equal(saved.status, 200);
-    assert.equal(saved.body.match(/<article>/g)?.length, 1);
-    assert.match(saved.body, /Private outage retry/);
-    assert.match(saved.body, /outage-reply@example\.test/);
+    assert.equal(attempted, attemptsBefore);
+    assert.equal(querySql(outageDatabase, 'SELECT COUNT(*) FROM dbo.PlannerFeedback;'), '1');
+    assert.equal(querySql(outageDatabase, `SELECT CONCAT(Message, '|', ISNULL(ReplyEmail, 'none')) FROM dbo.PlannerFeedback;`),
+      'Private outage retry|outage-reply@example.test');
   } finally {
     await stopApp();
     if (createAttempted) runDatabaseCommand(settings, 'drop', '--force');
@@ -317,21 +313,18 @@ test('Production starts and keeps feedback and legacy routes available without f
   await startApp(settings);
   const payload = { submissionId: randomUUID(), message: 'Draft during setup' };
   assertUnavailable(await submit(payload));
-  const unconfiguredInbox = await http(inbox);
-  assertUnavailable(unconfiguredInbox);
-  assert.equal(unconfiguredInbox.headers['www-authenticate'], undefined);
+  assertInboxRemoved(await http(removedInboxPath));
   const legacy = await http('/api/financialplan');
   assert.equal(legacy.status, 401);
   assert.match(legacy.headers['www-authenticate'], /^Bearer/);
   assert.equal(legacy.headers['referrer-policy'], undefined);
 
   await stopApp();
-  await startApp({ ...settings, Feedback__PublicOrigin: origin, Feedback__OwnerPassword: ownerPassword,
+  await startApp({ ...settings, Feedback__PublicOrigin: origin,
     ConnectionStrings__DefaultConnection: 'invalid application SQL connection string' });
   assert.equal((await submit(payload, 'https://different.example.test')).status, 403);
   assertUnavailable(await submit(payload));
-  assert.equal((await http(inbox)).status, 401);
-  assertUnavailable(await openInbox());
+  assertInboxRemoved(await http(removedInboxPath));
 });
 
 test('Production without enabled loopback forwarding starts and limits by the direct peer', async () => {
@@ -347,7 +340,7 @@ test('Production without enabled loopback forwarding starts and limits by the di
     assert.equal(throttled.status, 429);
     assert.equal(throttled.headers['cache-control'], 'no-store');
     assert.equal(throttled.headers['referrer-policy'], 'no-referrer');
-    assertUnavailable(await http(inbox));
+    assertInboxRemoved(await http(removedInboxPath));
 
     for (const path of ['/api/financialplan', '/api/financialprofile']) {
       const legacy = await http(path);
@@ -358,7 +351,7 @@ test('Production without enabled loopback forwarding starts and limits by the di
   }
 });
 
-test('message-only feedback is saved with the origin and private SQL configured and an incomplete relay stays idle', async () => {
+test('message-only feedback is saved with an invalid relay idle and delivered once the relay is valid', { timeout: 60000 }, async () => {
   await stopApp();
   const settings = {
     ...baseEnv,
@@ -369,26 +362,27 @@ test('message-only feedback is saved with the origin and private SQL configured 
     Feedback__Smtp__From: env.Feedback__Smtp__From,
     Feedback__Smtp__Port: 'invalid port',
   };
+  const payload = { submissionId: randomUUID(), message: 'Message-only setup check' };
+  const attemptsBefore = attempted;
+  const messagesBefore = messages.length;
   try {
     runDatabaseCommand(settings, 'update');
     await startApp(settings);
-    const payload = { submissionId: randomUUID(), message: 'Message-only setup check' };
-    assertUnavailable(await openInbox());
     assert.equal((await submit(payload)).status, 204);
     assert.equal((await submit(payload)).status, 204);
+    assert.equal(attempted, attemptsBefore);
+    assert.equal(querySql(`${database}_Setup`, 'SELECT COUNT(*) FROM dbo.PlannerFeedback;'), '1');
+    assert.equal(querySql(`${database}_Setup`, `SELECT CONCAT(Message, '|', ISNULL(ReplyEmail, 'none')) FROM dbo.PlannerFeedback;`),
+      'Message-only setup check|none');
 
     await stopApp();
-    const sinkAttempts = attempted;
-    await startApp({ ...settings, Feedback__OwnerPassword: ownerPassword });
-    const saved = await openInbox();
-    assert.equal(saved.status, 200);
-    assert.equal(saved.headers['cache-control'], 'no-store');
-    assert.equal(saved.body.match(/<article>/g)?.length, 1);
-    assert.match(saved.body, /Message-only setup check/);
-    assert.match(saved.body, /Notifications are queued until delivery is configured/);
-    assert.match(saved.body, /Notification: Queued/);
-    assert.doesNotMatch(saved.body, /Reply email:/);
-    assert.equal(attempted, sinkAttempts);
+    await startApp({ ...settings, Feedback__Smtp__Port: env.Feedback__Smtp__Port, Feedback__Smtp__Recipient: env.Feedback__Smtp__Recipient });
+    await waitForSink(() => messages.length >= messagesBefore + 1, 30000, 2000);
+    assert.equal(attempted, attemptsBefore + 1);
+    const mail = decodeMail(messages[messages.length - 1]);
+    assert.match(mail.headers, /^Subject: New FinancialPlanner feedback\r$/m);
+    assert.doesNotMatch(mail.headers, /^Reply-To:/m);
+    assert.equal(mail.body, 'Message-only setup check');
   } finally {
     await stopApp();
     runDatabaseCommand(settings, 'drop', '--force');
@@ -403,7 +397,6 @@ test('AppDbContext upgrades old planner records and imports sent and pending fee
     ...baseEnv,
     ConnectionStrings__DefaultConnection: env.ConnectionStrings__DefaultConnection.replace(database, upgraded),
     Feedback__PublicOrigin: origin,
-    Feedback__OwnerPassword: ownerPassword,
   };
   const account = { email: 'existing-planner-user@example.test', password: randomUUID() };
   const pendingId = randomUUID();
@@ -415,7 +408,7 @@ test('AppDbContext upgrades old planner records and imports sent and pending fee
     assert.equal((await postJson('/api/auth/register', { ...account, confirmPassword: account.password, name: 'Existing user' })).status, 200);
     const pendingTable = await submit({ submissionId: pendingId, message: 'Submit before migration' });
     assertUnavailable(pendingTable);
-    assertUnavailable(await openInbox());
+    assertInboxRemoved(await http(removedInboxPath));
     await stopApp();
 
     querySql(upgraded, `
@@ -456,12 +449,13 @@ test('AppDbContext upgrades old planner records and imports sent and pending fee
     assert.equal(JSON.parse(profile.body).savings, 76543.21);
     assert.equal(JSON.parse(profile.body).expenses, 32100);
     assert.equal((await submit({ submissionId: pendingId, message: 'Legacy pending message', replyEmail: 'legacy-reply@example.test' })).status, 204);
-    const inboxAfter = await waitForInbox(reply => reply.body.match(/Sent to relay/g)?.length === 2, 22000, 2000);
-    assert.match(inboxAfter.body, /Legacy pending message/);
-    assert.match(inboxAfter.body, /Legacy sent message/);
-    assert.equal(inboxAfter.body.match(/<article>/g)?.length, 2);
+    await waitForSink(() => messages.length >= sendsBefore + 1, 30000, 2000);
     assert.equal(messages.length, sendsBefore + 1);
+    const mail = decodeMail(messages[messages.length - 1]);
+    assert.equal(mail.body, 'Legacy pending message\r\n\r\nReply to: legacy-reply@example.test');
+    assert.doesNotMatch(messages[messages.length - 1], /Legacy sent message/);
     assert.equal(querySql(legacy, 'SELECT COUNT(*) FROM dbo.FeedbackSubmissions;'), '2');
+    assert.equal(querySql(upgraded, 'SELECT COUNT(*) FROM dbo.PlannerFeedback;'), '2');
   } finally {
     await stopApp();
     if (legacyCreated) querySql('master', `DROP DATABASE [${legacy}];`);

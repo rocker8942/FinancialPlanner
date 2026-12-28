@@ -1,8 +1,5 @@
 using System.Data.Common;
-using System.Globalization;
 using System.Net.Mail;
-using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FinancialPlanner.Backend.Data;
@@ -23,7 +20,6 @@ public class FeedbackController(
     FeedbackSettings settings, TimeProvider clock, ILogger<FeedbackController> logger) : ControllerBase
 {
     private const int MaxRequestBytes = 16 * 1024;
-    private const int PageSize = 25;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = false,
@@ -112,55 +108,6 @@ public class FeedbackController(
             logger.LogWarning("Feedback storage is unavailable.");
             return await UnavailableAsync();
         }
-    }
-
-    [HttpGet(FeedbackFeature.InboxRoute)]
-    [Authorize(Policy = FeedbackOwnerAuthentication.SchemeName)]
-    [EnableRateLimiting(FeedbackFeature.InboxLimit)]
-    public async Task<IActionResult> ReadInbox(CancellationToken cancellationToken)
-    {
-        if (!settings.StorageConfigured) return await UnavailableAsync();
-        var page = 1;
-        if (Request.Query.TryGetValue("page", out var value) && (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out page) ||
-            page < 1 || page >= int.MaxValue / PageSize)) return EmptyStatus(StatusCodes.Status400BadRequest);
-
-        List<FeedbackSubmission> rows;
-        try
-        {
-            rows = await db.FeedbackSubmissions.AsNoTracking().OrderByDescending(row => row.ReceivedAt).ThenByDescending(row => row.Id)
-                .Skip((page - 1) * PageSize).Take(PageSize + 1).ToListAsync(cancellationToken);
-        }
-        catch (Exception error) when (IsStorageFailure(error))
-        {
-            logger.LogWarning("Feedback inbox storage is unavailable.");
-            return await UnavailableAsync();
-        }
-
-        var html = new StringBuilder("""
-            <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>FinancialPlanner feedback inbox</title>
-            <style>body{max-width:44rem;margin:2rem auto;padding:0 1rem;font:1rem/1.5 system-ui;color:#172b2a}
-            article{border-top:1px solid #b5c5c2;padding:1rem 0;overflow-wrap:anywhere}.message{white-space:pre-wrap}</style>
-            <main><h1>Feedback inbox</h1>
-            """);
-        if (settings.Smtp is null) html.Append("<p>Notifications are queued until delivery is configured.</p>");
-        if (rows.Count == 0) html.Append("<p>No submissions on this page.</p>");
-        foreach (var row in rows.Take(PageSize))
-        {
-            var timestamp = row.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
-            var delivery = row.NotifiedAt.HasValue ? "Sent to relay" : row.NotificationAttempts > 0 ? "Pending retry" : "Queued";
-            html.Append($"<article><h2>{timestamp}</h2><p>Notification: {delivery}</p>");
-            if (row.ReplyEmail is not null) html.Append($"<p>Reply email: {HtmlEncoder.Default.Encode(row.ReplyEmail)}</p>");
-            html.Append($"<p class=\"message\">{HtmlEncoder.Default.Encode(row.Message)}</p></article>");
-        }
-        if (page > 1 || rows.Count > PageSize)
-        {
-            html.Append("<nav aria-label=\"Inbox pages\">");
-            if (page > 1) html.Append($"<p><a href=\"?page={page - 1}\">Newer submissions</a></p>");
-            if (rows.Count > PageSize) html.Append($"<p><a href=\"?page={page + 1}\">Older submissions</a></p>");
-            html.Append("</nav>");
-        }
-        return Content(html.Append("</main></html>").ToString(), "text/html; charset=utf-8");
     }
 
     private static bool IsStorageFailure(Exception error)

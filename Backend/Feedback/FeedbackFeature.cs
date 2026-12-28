@@ -3,7 +3,6 @@ using System.Net.Mail;
 using System.Threading.RateLimiting;
 using FinancialPlanner.Backend.Data;
 using FinancialPlanner.Backend.Services;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.SqlClient;
@@ -14,16 +13,14 @@ namespace FinancialPlanner.Backend.Feedback;
 
 public sealed class FeedbackSettings
 {
-    internal FeedbackSettings(string? publicOrigin, byte[]? ownerCredential, bool storageConfigured, FeedbackSmtpSettings? smtp)
+    internal FeedbackSettings(string? publicOrigin, bool storageConfigured, FeedbackSmtpSettings? smtp)
     {
         PublicOrigin = publicOrigin;
-        OwnerCredential = ownerCredential;
         StorageConfigured = storageConfigured;
         Smtp = smtp;
     }
 
     internal string? PublicOrigin { get; }
-    internal byte[]? OwnerCredential { get; }
     internal bool StorageConfigured { get; }
     internal FeedbackSmtpSettings? Smtp { get; }
 }
@@ -49,10 +46,7 @@ internal sealed class FeedbackSmtpSettings
 internal static class FeedbackFeature
 {
     internal const string PublicPath = "/api/feedback";
-    internal const string InboxRoute = "owner/inbox";
-    internal const string InboxPath = PublicPath + "/" + InboxRoute;
     internal const string SubmissionLimit = "feedback-submission";
-    internal const string InboxLimit = "feedback-inbox";
     internal const string PrivateDatabase = "feedback";
 
     internal static Task ApplyPrivacyHeaders(HttpContext context, RequestDelegate next)
@@ -82,14 +76,10 @@ internal static class FeedbackFeature
         var config = builder.Configuration;
         var development = builder.Environment.IsDevelopment();
         var origin = ReadPublicOrigin(config["Feedback:PublicOrigin"], development);
-        var password = config["Feedback:OwnerPassword"];
-        var credential = password is { Length: 43 } && password.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
-            ? FeedbackOwnerAuthentication.EncodeCredential(password) : null;
         var storageConfigured = HasSqlTarget(config.GetConnectionString("DefaultConnection"));
-        var smtp = storageConfigured && origin is not null && credential is not null
-            ? ReadSmtpSettings(config.GetSection("Feedback:Smtp"), development) : null;
+        var smtp = storageConfigured ? ReadSmtpSettings(config.GetSection("Feedback:Smtp"), development) : null;
 
-        builder.Services.AddSingleton(new FeedbackSettings(origin, credential, storageConfigured, smtp));
+        builder.Services.AddSingleton(new FeedbackSettings(origin, storageConfigured, smtp));
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddKeyedScoped<AppDbContext>(PrivateDatabase, (services, _) =>
         {
@@ -99,9 +89,6 @@ internal static class FeedbackFeature
                 CoreEventId.SaveChangesFailed, CoreEventId.QueryIterationFailed));
             return new AppDbContext(options.Options);
         });
-        builder.Services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, FeedbackOwnerAuthentication>(FeedbackOwnerAuthentication.SchemeName, _ => { });
-        builder.Services.AddAuthorizationBuilder().AddPolicy(FeedbackOwnerAuthentication.SchemeName, policy => policy
-            .AddAuthenticationSchemes(FeedbackOwnerAuthentication.SchemeName).RequireAuthenticatedUser());
 
         builder.Services.AddRateLimiter(options =>
         {
@@ -112,7 +99,6 @@ internal static class FeedbackFeature
                 PartitionedRateLimiter.Create<HttpContext, string>(context => IsSubmission(context)
                     ? Limiter("all-submissions", 120, TimeSpan.FromMinutes(5)) : RateLimitPartition.GetNoLimiter("other")));
             options.AddPolicy(SubmissionLimit, _ => RateLimitPartition.GetNoLimiter(SubmissionLimit));
-            options.AddPolicy(InboxLimit, context => Limiter(ClientKey(context), 30, TimeSpan.FromMinutes(1)));
         });
 
         if (useLoopbackForwardedFor)
