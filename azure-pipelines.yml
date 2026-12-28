@@ -37,10 +37,10 @@ stages:
             displayName: 'Build (type-check + Vite)'
 
           - task: UseDotNet@2
-            displayName: 'Use .NET 8 SDK'
+            displayName: 'Use .NET 10 SDK'
             inputs:
               packageType: sdk
-              version: '8.0.x'
+              version: '10.0.x'
 
           - script: dotnet publish Backend/FinancialPlanner.Backend.csproj --configuration Release --no-self-contained -p:UseAppHost=false --output "$(Build.ArtifactStagingDirectory)/iis-site"
             displayName: 'Publish ASP.NET Core host'
@@ -86,6 +86,10 @@ stages:
                   inputs:
                     targetType: inline
                     script: |
+                      if ($env:RETIRE_PROMOTION_ENABLED -cne 'true' -or
+                          $env:RETIRE_INGRESS_PORT -notmatch '^\d+$' -or $env:RETIRE_PROBE_PORT -notmatch '^\d+$') {
+                        throw 'Provision and verify the Retire IIS traffic gate before enabling promotion.'
+                      }
                       if ([IO.Path]::GetFullPath($env:RETIRE_SITE_ROOT).TrimEnd('\') -ne 'C:\Websites\Retire') {
                         throw 'The configured target must be the existing Retire IIS root.'
                       }
@@ -94,18 +98,29 @@ stages:
                       $ancm = Join-Path $programFiles64 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
                       if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf) -or
                           -not (Test-Path -LiteralPath $ancm -PathType Leaf)) {
-                        throw 'Install the x64 .NET 8 IIS Hosting Bundle before deploying Retire.'
+                        throw 'Install the current x64 .NET 10 IIS Hosting Bundle before deploying Retire.'
                       }
                       $runtimes = & $dotnet --list-runtimes
-                      if ($LASTEXITCODE -ne 0 -or -not ($runtimes -match '^Microsoft.AspNetCore.App 8\.0\.') -or
-                          -not ($runtimes -match '^Microsoft.NETCore.App 8\.0\.')) {
-                        throw 'The x64 ASP.NET Core and .NET 8 runtimes are required on the IIS server.'
+                      if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate the IIS server runtimes.' }
+                      foreach ($framework in @('Microsoft.AspNetCore.App', 'Microsoft.NETCore.App')) {
+                        $pattern = '^' + [regex]::Escape($framework) + ' (10\.0\.\d+) \['
+                        $supported = $runtimes | Where-Object {
+                          $_ -match $pattern -and [version]$Matches[1] -ge [version]'10.0.16'
+                        }
+                        if (-not $supported) { throw "Install the .NET 10 Hosting Bundle with $framework 10.0.16 or later." }
                       }
                       $deployment = @{
                         PublishRoot = "$(Pipeline.Workspace)\iis-site"
                         SiteRoot = $env:RETIRE_SITE_ROOT
+                        StateRoot = 'C:\Websites\Retire.Deployment'
+                        HostName = 'retire.moneystock.net'
+                        IngressPort = [int]$env:RETIRE_INGRESS_PORT
+                        ProbePort = [int]$env:RETIRE_PROBE_PORT
                         LegacyWebConfig = "$(Build.SourcesDirectory)\Frontend\public\web.config"
                       }
                       & "$(Build.SourcesDirectory)\deploy\Install-IisSite.ps1" @deployment
                   env:
                     RETIRE_SITE_ROOT: $(IIS_FRONTEND_PATH)
+                    RETIRE_PROMOTION_ENABLED: $(RetirePromotionEnabled)
+                    RETIRE_INGRESS_PORT: $(RetireIngressPort)
+                    RETIRE_PROBE_PORT: $(RetireProbePort)

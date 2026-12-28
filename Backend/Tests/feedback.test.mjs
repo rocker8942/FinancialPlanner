@@ -85,7 +85,7 @@ const smtp = createServer(socket => {
 });
 
 async function startApp(settings = env) {
-  app = spawn('dotnet', ['bin/Debug/net8.0/FinancialPlanner.Backend.dll', '--urls', 'https://127.0.0.1:0'], { cwd: backend, env: settings });
+  app = spawn('dotnet', ['bin/Debug/net10.0/FinancialPlanner.Backend.dll', '--urls', 'https://127.0.0.1:0'], { cwd: backend, env: settings });
   baseUrl = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Backend did not listen in time.')), 30000);
     app.stdout.on('data', chunk => {
@@ -272,7 +272,8 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
     ...Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('Feedback__Smtp__'))),
     ASPNETCORE_ENVIRONMENT: 'Production',
     DOTNET_ENVIRONMENT: 'Production',
-    ConnectionStrings__DefaultConnection: env.ConnectionStrings__DefaultConnection.replace(database, outageDatabase),
+    ConnectionStrings__DefaultConnection: env.ConnectionStrings__DefaultConnection.replace(database, outageDatabase)
+      + ';Connect Timeout=3',
   };
   const payload = { submissionId: randomUUID(), message: 'Private outage retry', replyEmail: 'outage-reply@example.test' };
   let createAttempted = false;

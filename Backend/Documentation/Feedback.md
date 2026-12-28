@@ -20,7 +20,7 @@ The backend registers the submission route at startup. Feedback uses `AppDbConte
 | `Feedback__Smtp__Username`, `Feedback__Smtp__Password` | Relay credentials, if required. Configure both or omit both. |
 | `Feedback__UseLoopbackForwardedFor` | Set to `true` only when a loopback proxy strips incoming `X-Feedback-Client-IP` and replaces it with the verified client IP. An absent, false or malformed value limits requests by the direct peer. |
 
-Use a migration identity and the existing `AppDbContext` migration history (`__EFMigrationsHistory`). Set and verify `ConnectionStrings__DefaultConnection` for the migration process and run this from the repository root using EF CLI 8.
+Use a migration identity and the existing `AppDbContext` migration history (`__EFMigrationsHistory`). Set and verify `ConnectionStrings__DefaultConnection` for the migration process and run this from the repository root using EF CLI 10.
 
 ```powershell
 dotnet ef database update --project Backend/FinancialPlanner.Backend.csproj --context AppDbContext
@@ -46,7 +46,7 @@ Each saved row doubles as a durable queue item. The worker checks every 15 secon
 
 ## Local checks
 
-The integration suite starts the actual backend over HTTPS, migrates uniquely named app databases on Windows SQL Server LocalDB, rehearses the legacy copy, and opens a loopback SMTP sink on a dynamic port. It uses synthetic messages and `planner-from@example.test` / `planner-owner@example.test`, with `Feedback__Smtp__StartTls=false` and `Feedback__PublicOrigin=https://planner.example.test`. The sink rejects the first send and records the retry after the backend restarts. The test tears down the processes, sink and synthetic databases. Install the .NET 8 runtime, EF CLI 8, a local ASP.NET development certificate, Node, SQL Server LocalDB and `sqlcmd` first.
+The integration suite starts the actual backend over HTTPS, migrates uniquely named app databases on Windows SQL Server LocalDB, rehearses the legacy copy, and opens a loopback SMTP sink on a dynamic port. It uses synthetic messages and `planner-from@example.test` / `planner-owner@example.test`, with `Feedback__Smtp__StartTls=false` and `Feedback__PublicOrigin=https://planner.example.test`. The sink rejects the first send and records the retry after the backend restarts. The test tears down the processes, sink and synthetic databases. Install the .NET 10 runtime, EF CLI 10, a local ASP.NET development certificate, Node, SQL Server LocalDB and `sqlcmd` first.
 
 ```powershell
 node --test Backend/Tests/feedback.test.mjs
