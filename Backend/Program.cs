@@ -1,5 +1,6 @@
 using FinancialPlanner.Backend.Data;
 using FinancialPlanner.Backend.Feedback;
+using FinancialPlanner.Backend.Hosting;
 using FinancialPlanner.Backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,10 @@ using Microsoft.OpenApi.Models;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+var hostsPlanner = builder.Configuration.GetValue<bool>("PlannerHosting:SingleSite");
+if (hostsPlanner && !builder.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists)
+    throw new InvalidOperationException("The single-site host requires the staged planner webroot.");
+var jwtKey = builder.Configuration["Jwt:Key"];
 
 // Add services to the container.
 builder.Services.AddControllers();
@@ -62,8 +67,8 @@ builder.Services.AddAuthentication(options =>
         ValidateIssuerSigningKey = true,
         ValidIssuer = builder.Configuration["Jwt:Issuer"] ?? "FinancialPlannerAPI",
         ValidAudience = builder.Configuration["Jwt:Audience"] ?? "FinancialPlannerClient",
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(
-            builder.Configuration["Jwt:Key"] ?? "ThisIsAVeryLongSecretKeyThatIsAtLeast256BitsLongForHS256Algorithm"))
+        IssuerSigningKey = string.IsNullOrEmpty(jwtKey) ? null
+            : new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
     };
 });
 
@@ -76,18 +81,24 @@ var app = builder.Build();
 if (useLoopbackForwardedFor) app.UseForwardedHeaders();
 app.Use(FeedbackFeature.ApplyPrivacyHeaders);
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
+// The site is behind the existing HTTPS edge. Redirect locally only for the standalone API.
+if (hostsPlanner)
 {
-    app.UseSwagger();
-    app.UseSwaggerUI(c =>
-    {
-        c.SwaggerEndpoint("/swagger/v1/swagger.json", "FinancialPlanner API V1");
-        c.RoutePrefix = string.Empty;
-    });
+    app.UsePlannerSite();
 }
-
-app.UseHttpsRedirection();
+else
+{
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseSwagger();
+        app.UseSwaggerUI(c =>
+        {
+            c.SwaggerEndpoint("/swagger/v1/swagger.json", "FinancialPlanner API V1");
+            c.RoutePrefix = string.Empty;
+        });
+    }
+    app.UseHttpsRedirection();
+}
 
 app.UseRouting();
 app.UseRateLimiter();

@@ -28,8 +28,7 @@ namespace FinancialPlanner.Backend.Services
                     new Claim("name", user.Name ?? "")
                 };
 
-                // Get JWT key from config or use a development fallback that's at least 256 bits (32 bytes)
-                var jwtKey = _config["Jwt:Key"] ?? "ThisIsAVeryLongSecretKeyThatIsAtLeast256BitsLongForHS256Algorithm";
+                var jwtKey = _config["Jwt:Key"];
                 
                 if (string.IsNullOrEmpty(jwtKey))
                     throw new InvalidOperationException("JWT key cannot be null or empty");
@@ -39,7 +38,7 @@ namespace FinancialPlanner.Backend.Services
                 if (keyBytes.Length < 32)
                     throw new InvalidOperationException($"JWT key must be at least 32 bytes when UTF8 encoded. Current key is {keyBytes.Length} bytes.");
 
-                var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+                var key = new SymmetricSecurityKey(keyBytes);
                 var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
                 var token = new JwtSecurityToken(

@@ -13,10 +13,10 @@ variables:
 
 stages:
   - stage: CI
-    displayName: 'Build Frontend'
+    displayName: 'Build FinancialPlanner'
     jobs:
       - job: Build
-        displayName: 'npm ci + tests + build'
+        displayName: 'Test and package IIS site'
         pool:
           vmImage: 'windows-latest'
         steps:
@@ -36,60 +36,120 @@ stages:
           - script: npm run build --workspace Frontend
             displayName: 'Build (type-check + Vite)'
 
-          - powershell: |
-              $source = (Get-FileHash -LiteralPath 'Frontend/public/web.config').Hash
-              $packaged = (Get-FileHash -LiteralPath 'Frontend/dist/web.config').Hash
-              if ($source -ne $packaged) {
-                throw 'The packaged web.config differs from Frontend/public/web.config.'
-              }
-              if (-not (Test-Path -LiteralPath 'Frontend/dist/404.html' -PathType Leaf)) {
-                throw 'The custom 404 page is missing from the frontend artifact.'
-              }
-              if (Get-ChildItem -LiteralPath 'Frontend/dist' -Recurse -File -Filter '*.map') {
-                throw 'The frontend artifact contains source maps.'
-              }
-            displayName: 'Verify frontend hosting artifact'
+          - task: UseDotNet@2
+            displayName: 'Use .NET 10 SDK'
+            inputs:
+              packageType: sdk
+              version: '10.0.x'
 
-          - publish: Frontend/dist
-            artifact: frontend-dist
-            displayName: 'Publish dist artifact'
+          - script: dotnet publish Backend/FinancialPlanner.Backend.csproj --configuration Release --no-self-contained -p:UseAppHost=false --output "$(Build.ArtifactStagingDirectory)/iis-site"
+            displayName: 'Publish ASP.NET Core host'
+
+          - task: PowerShell@2
+            displayName: 'Stage Vue and inspect the IIS package'
+            inputs:
+              filePath: 'deploy/Stage-IisSite.ps1'
+              arguments: '-FrontendDist Frontend/dist -PublishRoot "$(Build.ArtifactStagingDirectory)/iis-site"'
+
+          - script: node Backend/Tests/iis-site-smoke.mjs "$(Build.ArtifactStagingDirectory)/iis-site"
+            displayName: 'Smoke test the published host'
+
+          - publish: $(Build.ArtifactStagingDirectory)/iis-site
+            artifact: iis-site
+            displayName: 'Publish the combined IIS site'
 
   - stage: CD
     displayName: 'Deploy to IIS'
     dependsOn: CI
-    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'))
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/master'), ne(variables['Build.Reason'], 'PullRequest'))
+    lockBehavior: runLatest
     jobs:
       - deployment: Deploy
-        displayName: 'Copy dist to IIS'
+        displayName: 'Install the combined site'
         pool:
           name: Joe-Metabox          # self-hosted agent on the IIS server
         environment: production
+        workspace:
+          clean: all
         strategy:
           runOnce:
             deploy:
               steps:
+                - checkout: self
+                - download: none
                 - download: current
-                  artifact: frontend-dist
-                  displayName: 'Download frontend-dist artifact'
+                  artifact: iis-site
+                  displayName: 'Download the combined IIS site'
 
                 - task: PowerShell@2
-                  displayName: 'Deploy frontend to IIS webroot'
+                  displayName: 'Install into the existing Retire IIS root'
                   inputs:
                     targetType: inline
                     script: |
-                      $src  = "$(Pipeline.Workspace)\frontend-dist"
-                      $dest = "$(IIS_FRONTEND_PATH)"
-
-                      if (-not (Test-Path $dest)) {
-                        New-Item -ItemType Directory -Path $dest | Out-Null
+                      if ($env:RETIRE_PROMOTION_ENABLED -cne 'true' -or
+                          $env:RETIRE_LEGACY_DRAINED -cne 'true' -or
+                          $env:RETIRE_LEGACY_PATH -cne '?:\RetireLegacyDisabled' -or
+                          $env:RETIRE_INGRESS_PORT -notmatch '^\d+$' -or $env:RETIRE_PROBE_PORT -notmatch '^\d+$') {
+                        throw 'Drain legacy runs and verify the Retire IIS gate before enabling promotion.'
                       }
-
-                      Write-Host "Copying frontend artifact to IIS"
-                      robocopy $src $dest /MIR /NJH /NJS /NFL /NDL
-                      # robocopy exit codes 0-7 are success
-                      if ($LASTEXITCODE -gt 7) {
-                        Write-Error "robocopy failed with exit code $LASTEXITCODE"
-                        exit 1
+                      if (-not $env:SYSTEM_ACCESSTOKEN) { throw 'The job needs read access to pipeline runs.' }
+                      $base = "$($env:SYSTEM_COLLECTIONURI)$($env:SYSTEM_TEAMPROJECTID)/_apis/build/builds"
+                      $headers = @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" }
+                      foreach ($status in @('notStarted', 'inProgress', 'cancelling', 'postponed')) {
+                        $uri = $base + "?definitions=$($env:SYSTEM_DEFINITIONID)&branchName=refs%2Fheads%2Fmaster&statusFilter=$status" + '&$top=2&api-version=7.1'
+                        $response = Invoke-WebRequest -Uri $uri -Headers $headers -UseBasicParsing -ErrorAction Stop
+                        if ($response.StatusCode -ne 200 -or $response.Content -notmatch '^\s*\{') {
+                          throw "Invalid Azure drain response for $status."
+                        }
+                        $runs = ConvertFrom-Json -InputObject $response.Content -ErrorAction Stop
+                        $count = $runs.PSObject.Properties['count'].Value
+                        $items = $runs.PSObject.Properties['value'].Value
+                        if (($count -isnot [int] -and $count -isnot [long]) -or
+                            $count -lt 0 -or $items -isnot [array] -or $count -ne $items.Length) {
+                          throw "Invalid Azure drain response for $status."
+                        }
+                        # Azure includes this running deployment in the in-progress query.
+                        if ($count -gt 0 -and ($status -ne 'inProgress' -or $count -ne 1 -or
+                            $items[0] -isnot [pscustomobject] -or
+                            ($items[0].id -isnot [int] -and $items[0].id -isnot [long]) -or
+                            $items[0].id -ne [int]$env:BUILD_BUILDID)) {
+                          throw 'Another master run may still deploy Retire. Drain it before promotion.'
+                        }
                       }
-                      Write-Host "Deploy complete."
-                      exit 0
+                      if ([IO.Path]::GetFullPath($env:RETIRE_SITE_ROOT).TrimEnd('\') -ne 'C:\Websites\Retire') {
+                        throw 'The configured target must be the existing Retire IIS root.'
+                      }
+                      $programFiles64 = $env:ProgramW6432
+                      $dotnet = Join-Path $programFiles64 'dotnet\dotnet.exe'
+                      $ancm = Join-Path $programFiles64 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
+                      if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf) -or
+                          -not (Test-Path -LiteralPath $ancm -PathType Leaf)) {
+                        throw 'Install the current x64 .NET 10 IIS Hosting Bundle before deploying Retire.'
+                      }
+                      $runtimes = & $dotnet --list-runtimes
+                      if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate the IIS server runtimes.' }
+                      foreach ($framework in @('Microsoft.AspNetCore.App', 'Microsoft.NETCore.App')) {
+                        $pattern = '^' + [regex]::Escape($framework) + ' (10\.0\.\d+) \['
+                        $supported = $runtimes | Where-Object {
+                          $_ -match $pattern -and [version]$Matches[1] -ge [version]'10.0.16'
+                        }
+                        if (-not $supported) { throw "Install the .NET 10 Hosting Bundle with $framework 10.0.16 or later." }
+                      }
+                      $deployment = @{
+                        PublishRoot = "$(Pipeline.Workspace)\iis-site"
+                        SiteRoot = $env:RETIRE_SITE_ROOT
+                        StateRoot = 'C:\Websites\Retire.Deployment'
+                        HostName = 'retire.moneystock.net'
+                        IngressPort = [int]$env:RETIRE_INGRESS_PORT
+                        ProbePort = [int]$env:RETIRE_PROBE_PORT
+                        LegacyWebConfig = "$(Build.SourcesDirectory)\Frontend\public\web.config"
+                      }
+                      & "$(Build.SourcesDirectory)\deploy\Install-IisSite.ps1" @deployment
+                  env:
+                    RETIRE_SITE_ROOT: $(RetireSiteRoot)
+                    RETIRE_LEGACY_PATH: $(IIS_FRONTEND_PATH)
+                    RETIRE_PROMOTION_ENABLED: $(RetirePromotionEnabled)
+                    RETIRE_LEGACY_DRAINED: $(RetireLegacyDrained)
+                    RETIRE_INGRESS_PORT: $(RetireIngressPort)
+                    RETIRE_PROBE_PORT: $(RetireProbePort)
+                    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
