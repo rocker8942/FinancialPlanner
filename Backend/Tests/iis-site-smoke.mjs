@@ -68,7 +68,7 @@ try {
   assert.equal(wrongOrigin.status, 403);
   assert.equal(wrongOrigin.headers.get('cache-control'), 'no-store');
   assert.equal((await request('/api/feedback')).status, 405);
-  assert.equal((await request('/api/feedback', { method: 'HEAD', headers: { Origin: allowedOrigin } })).status, 404);
+  assert.equal((await request('/api/feedback', { method: 'HEAD', headers: { Origin: allowedOrigin } })).status, 405);
 
   for (const path of ['/api', '/API/unknown', '/api/feedback/missing', '/api/financialplan']) {
     const res = await request(path);

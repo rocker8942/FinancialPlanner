@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Net;
 using System.Net.Mail;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -7,7 +6,6 @@ using FinancialPlanner.Backend.Data;
 using FinancialPlanner.Backend.Feedback;
 using FinancialPlanner.Backend.Models;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.SqlClient;
@@ -19,8 +17,7 @@ namespace FinancialPlanner.Backend.Controllers;
 [Route(FeedbackFeature.PublicPath)]
 public class FeedbackController(
     [FromKeyedServices(FeedbackFeature.PrivateDatabase)] AppDbContext db,
-    FeedbackSettings settings, TimeProvider clock, ILogger<FeedbackController> logger,
-    IConfiguration configuration) : ControllerBase
+    FeedbackSettings settings, TimeProvider clock, ILogger<FeedbackController> logger) : ControllerBase
 {
     private const int MaxRequestBytes = 16 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -30,38 +27,6 @@ public class FeedbackController(
     };
 
     private sealed record SubmissionRequest(Guid SubmissionId, string? Message, string? ReplyEmail);
-
-    [HttpHead]
-    [AllowAnonymous]
-    public async Task<IActionResult> Readiness(CancellationToken cancellationToken)
-    {
-        var probePort = configuration["PlannerHosting:ProbePort"];
-        var serverPort = HttpContext.Features.Get<IServerVariablesFeature>()?["SERVER_PORT"];
-        if (!configuration.GetValue<bool>("PlannerHosting:SingleSite") ||
-            !int.TryParse(probePort, out var port) || port is < 1 or > 65535 ||
-            serverPort != probePort || HttpContext.Connection.LocalPort != port ||
-            HttpContext.Connection.RemoteIpAddress is not { } peer ||
-            !IPAddress.IsLoopback(peer.IsIPv4MappedToIPv6 ? peer.MapToIPv4() : peer))
-            return EmptyStatus(StatusCodes.Status404NotFound);
-
-        if (settings.PublicOrigin is null || !settings.StorageConfigured)
-            return EmptyStatus(StatusCodes.Status503ServiceUnavailable);
-        if (!string.Equals(Request.Headers.Origin, settings.PublicOrigin, StringComparison.Ordinal))
-            return EmptyStatus(StatusCodes.Status403Forbidden);
-
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(3));
-        try
-        {
-            // Check the deployed table with the app identity, without reading feedback or writing a row.
-            await db.FeedbackSubmissions.AnyAsync(deadline.Token);
-            return NoContent();
-        }
-        catch (Exception error) when (IsStorageFailure(error) || error is OperationCanceledException)
-        {
-            return EmptyStatus(StatusCodes.Status503ServiceUnavailable);
-        }
-    }
 
     [HttpPost]
     [AllowAnonymous]
