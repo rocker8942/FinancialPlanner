@@ -39,6 +39,21 @@ internal sealed class FeedbackSmtpMailer(FeedbackSettings settings) : IFeedbackM
         text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
 }
 
+// Summarizes an exception for privacy-limited logs. Only exception type names and the SMTP
+// status code appear; raw messages can quote relay responses, addresses or submitted text.
+internal static class FeedbackMailDiagnostics
+{
+    internal static string Describe(Exception error)
+    {
+        var chain = new List<string>();
+        for (var current = error; current is not null && chain.Count < 4; current = current.InnerException)
+            chain.Add(current is SmtpException smtp
+                ? $"{current.GetType().Name} with SMTP status {smtp.StatusCode}"
+                : current.GetType().Name);
+        return string.Join(" caused by ", chain);
+    }
+}
+
 internal sealed class FeedbackNotificationDelivery([FromKeyedServices(FeedbackFeature.PrivateDatabase)] AppDbContext db,
     IFeedbackMailer mailer, TimeProvider clock,
     ILogger<FeedbackNotificationDelivery> logger)
@@ -70,12 +85,15 @@ internal sealed class FeedbackNotificationDelivery([FromKeyedServices(FeedbackFe
         {
             await mailer.SendAsync(submission.Message, submission.ReplyEmail, cancellationToken);
             sentAt = clock.GetUtcNow();
+            logger.LogInformation("Feedback notification for submission {SubmissionId} was accepted by the relay on attempt {Attempt}.",
+                submission.Id, submission.NotificationAttempts + 1);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
             var delay = Math.Min(60, 1 << Math.Min(6, submission.NotificationAttempts));
             retryAt = clock.GetUtcNow().AddMinutes(delay);
-            logger.LogWarning("Feedback notification could not reach the relay. A retry is scheduled.");
+            logger.LogWarning("Feedback notification for submission {SubmissionId} failed on attempt {Attempt} before relay acceptance: {Failure}. A retry is scheduled in about {RetryDelayMinutes} minutes.",
+                submission.Id, submission.NotificationAttempts + 1, FeedbackMailDiagnostics.Describe(error), delay);
         }
 
         await db.FeedbackSubmissions.Where(row => row.Id == submission.Id && row.NextNotificationAt == leaseUntil)
@@ -102,9 +120,10 @@ internal sealed class FeedbackNotificationWorker(IServiceScopeFactory scopeFacto
             {
                 return;
             }
-            catch (Exception) when (!stoppingToken.IsCancellationRequested)
+            catch (Exception error) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogWarning("Feedback notification queue is unavailable. The worker will retry.");
+                logger.LogWarning("Feedback notification queue is unavailable: {Failure}. The worker will retry.",
+                    FeedbackMailDiagnostics.Describe(error));
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }

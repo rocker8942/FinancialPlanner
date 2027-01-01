@@ -49,6 +49,22 @@ internal static class FeedbackFeature
     internal const string SubmissionLimit = "feedback-submission";
     internal const string PrivateDatabase = "feedback";
 
+    internal sealed class FeedbackNotificationsDisabledLogger : IHostedService
+    {
+        private readonly ILogger<FeedbackNotificationsDisabledLogger> logger;
+
+        public FeedbackNotificationsDisabledLogger(ILogger<FeedbackNotificationsDisabledLogger> logger) => this.logger = logger;
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            logger.LogInformation(
+                "Feedback notifications are disabled: the relay settings are absent, incomplete or invalid. Submissions stay stored and queued.");
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     internal static Task ApplyPrivacyHeaders(HttpContext context, RequestDelegate next)
     {
         if (context.Request.Path.StartsWithSegments(PublicPath))
@@ -117,6 +133,12 @@ internal static class FeedbackFeature
             builder.Services.AddSingleton<IFeedbackMailer, FeedbackSmtpMailer>();
             builder.Services.AddScoped<FeedbackNotificationDelivery>();
             builder.Services.AddHostedService<FeedbackNotificationWorker>();
+        }
+        else if (storageConfigured)
+        {
+            // Marks the otherwise silent queued-only state at startup, without quoting which
+            // setting or value is at fault. Started after Build so the providers are registered.
+            builder.Services.AddHostedService<FeedbackNotificationsDisabledLogger>();
         }
     }
 

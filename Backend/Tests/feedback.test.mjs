@@ -3,14 +3,18 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:https';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const backend = fileURLToPath(new URL('../', import.meta.url));
+const logDirectory = join(tmpdir(), `retire-test-logs-${randomUUID()}`);
+mkdirSync(logDirectory, { recursive: true });
 const database = `FinancialPlannerFeedbackTest_${randomUUID().replaceAll('-', '')}`;
 const previousAppMigration = '20250719120847_AddSuperannuationFields';
 const origin = 'https://planner.example.test';
@@ -22,6 +26,7 @@ const baseEnv = {
   DOTNET_ENVIRONMENT: 'Development',
   ConnectionStrings__DefaultConnection: '',
   'Logging__LogLevel__Microsoft.Hosting.Lifetime': 'Information',
+  FINANCIALPLANNER_LOG_DIR: logDirectory,
 };
 const env = {
   ...baseEnv,
@@ -169,6 +174,25 @@ async function waitForSink(predicate, timeoutMs, intervalMs) {
   assert.fail(`The SMTP sink did not reach the expected state.\n${appOutput}`);
 }
 
+function logText() {
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    return readFileSync(join(logDirectory, `retire-${day}.log`), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+async function waitForLog(predicate, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const line = logText().split('\n').find(predicate);
+    if (line) return line.trim();
+    await delay(1000);
+  } while (Date.now() < deadline);
+  assert.fail(`The NLog file did not record the expected diagnostic.\n${appOutput}`);
+}
+
 function runDatabaseCommand(settings, action, ...args) {
   execFileSync('dotnet', ['ef', 'database', action, '--context', 'AppDbContext', '--no-build', ...args], {
     cwd: backend, stdio: 'inherit', env: settings,
@@ -200,6 +224,7 @@ after(async () => {
   for (const socket of connections) socket.destroy();
   if (smtp.listening) await new Promise(resolve => smtp.close(resolve));
   if (migrationAttempted) runDatabaseCommand(env, 'drop', '--force');
+  rmSync(logDirectory, { recursive: true, force: true });
 });
 
 test('concurrent retries save once, mail carries the feedback text, and delivery recovers after restart', { timeout: 125000 }, async () => {
@@ -371,6 +396,9 @@ test('message-only feedback is saved with an invalid relay idle and delivered on
     Feedback__Smtp__StartTls: 'false',
     Feedback__Smtp__From: env.Feedback__Smtp__From,
     Feedback__Smtp__Port: 'invalid port',
+    // Appsettings defaults must not supply relay credentials the scenario does not set.
+    Feedback__Smtp__Username: '',
+    Feedback__Smtp__Password: '',
   };
   const payload = { submissionId: randomUUID(), message: 'Message-only setup check' };
   const attemptsBefore = attempted;
@@ -384,6 +412,11 @@ test('message-only feedback is saved with an invalid relay idle and delivered on
     assert.equal(querySql(`${database}_Setup`, 'SELECT COUNT(*) FROM dbo.PlannerFeedback;'), '1');
     assert.equal(querySql(`${database}_Setup`, `SELECT CONCAT(Message, '|', ISNULL(ReplyEmail, 'none')) FROM dbo.PlannerFeedback;`),
       'Message-only setup check|none');
+
+    // The disabled relay state must be visible in the operational log without quoting any setting value.
+    const disabled = await waitForLog(line => line.includes('Feedback notifications are disabled'));
+    assert.match(disabled, /\|INFO\|/);
+    assert.doesNotMatch(disabled, /invalid port|127\.0\.0\.1|587/);
 
     await stopApp();
     await startApp({ ...settings, Feedback__Smtp__Port: env.Feedback__Smtp__Port, Feedback__Smtp__Recipient: env.Feedback__Smtp__Recipient });
@@ -471,4 +504,35 @@ test('AppDbContext upgrades old planner records and imports sent and pending fee
     if (legacyCreated) querySql('master', `DROP DATABASE [${legacy}];`);
     runDatabaseCommand(settings, 'drop', '--force');
   }
+});
+
+test('notification diagnostics record stage, correlation id and safe failure details', { timeout: 150000 }, async () => {
+  await stopApp();
+  await startApp();
+  // Drain any pending row left by earlier tests so the forced rejection hits this probe.
+  rejectNextMessage = false;
+  await waitForSink(() => querySql(database, 'SELECT COUNT(*) FROM dbo.PlannerFeedback WHERE NotifiedAt IS NULL;') === '0', 60000, 2000);
+
+  const attemptsBefore = attempted;
+  const messagesBefore = messages.length;
+  const submissionId = randomUUID();
+  rejectNextMessage = true;
+  assert.equal((await submit({ submissionId, message: 'Notification diagnostics probe', replyEmail: 'diagnostics-reply@example.test' })).status, 204);
+
+  await waitForSink(() => attempted >= attemptsBefore + 1, 22000, 2000);
+  const failure = await waitForLog(line => line.includes(submissionId) && line.includes('failed on attempt 1'));
+  assert.match(failure, /\|WARN\|.*failed on attempt 1 before relay acceptance: SmtpException with SMTP status LocalErrorInProcessing/);
+  assert.match(failure, /A retry is scheduled in about 1 minutes/);
+
+  // Make the queued row due now instead of waiting out the backoff.
+  querySql(database, `SET QUOTED_IDENTIFIER ON;
+UPDATE dbo.PlannerFeedback SET NextNotificationAt = DATEADD(minute, -1, SYSUTCDATETIME()) WHERE Id = '${submissionId}';`);
+  rejectNextMessage = false;
+  await waitForSink(() => messages.length >= messagesBefore + 1, 30000, 2000);
+  const accepted = await waitForLog(line => line.includes(submissionId) && line.includes('accepted by the relay on attempt 2'));
+  assert.match(accepted, /\|INFO\|/);
+
+  // The NLog file carries correlation and safe details only: no submitted text, addresses or relay responses.
+  const text = logText();
+  assert.doesNotMatch(text, /Notification diagnostics probe|diagnostics-reply@example\.test|synthetic temporary mail failure|Private feedback|visitor@example\.test|planner-owner@example\.test|never_echo_this_plan_value/);
 });
