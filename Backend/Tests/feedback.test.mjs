@@ -14,6 +14,7 @@ const backend = fileURLToPath(new URL('../', import.meta.url));
 const database = `FinancialPlannerFeedbackTest_${randomUUID().replaceAll('-', '')}`;
 const previousAppMigration = '20250719120847_AddSuperannuationFields';
 const origin = 'https://planner.example.test';
+const defaultOrigin = 'https://retire.moneystock.net';
 const removedInboxPath = '/api/feedback/owner/inbox';
 const baseEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(feedback(__|:)|connectionstrings(__|:)(defaultconnection|feedback)$)/i.test(key))),
@@ -308,12 +309,13 @@ test('a missing SQL catalog in Production returns private 503s and the same subm
   }
 });
 
-test('Production starts and keeps feedback and legacy routes available without feedback settings', async () => {
+test('the base feedback origin binds and environment settings override it', async () => {
   await stopApp();
   const settings = { ...baseEnv, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production' };
   await startApp(settings);
   const payload = { submissionId: randomUUID(), message: 'Draft during setup' };
-  assertUnavailable(await submit(payload));
+  assertUnavailable(await submit(payload, defaultOrigin));
+  assert.equal((await submit(payload)).status, 403);
   assertInboxRemoved(await http(removedInboxPath));
   const legacy = await http('/api/financialplan');
   assert.equal(legacy.status, 401);
@@ -323,13 +325,20 @@ test('Production starts and keeps feedback and legacy routes available without f
   await stopApp();
   await startApp({ ...settings, Feedback__PublicOrigin: origin,
     ConnectionStrings__DefaultConnection: 'invalid application SQL connection string' });
-  assert.equal((await submit(payload, 'https://different.example.test')).status, 403);
+  assert.equal((await submit(payload, defaultOrigin)).status, 403);
   assertUnavailable(await submit(payload));
   assertInboxRemoved(await http(removedInboxPath));
+
+  await stopApp();
+  const localOrigin = 'http://localhost:5173';
+  await startApp({ ...baseEnv, Feedback__PublicOrigin: localOrigin });
+  assertUnavailable(await submit(payload, localOrigin));
+  assert.equal((await submit(payload, defaultOrigin)).status, 403);
 });
 
 test('Production without enabled loopback forwarding starts and limits by the direct peer', async () => {
-  const settings = { ...baseEnv, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production' };
+  const settings = { ...baseEnv, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_ENVIRONMENT: 'Production',
+    Feedback__PublicOrigin: origin };
   for (const value of [undefined, 'false', 'yes']) {
     await stopApp();
     await startApp(value === undefined ? settings : { ...settings, Feedback__UseLoopbackForwardedFor: value });

@@ -8,17 +8,21 @@ The Azure pipeline publishes the Vue app and feedback API as one ASP.NET Core si
 
 The backend registers the submission route at startup. Feedback uses `AppDbContext` and the application's SQL Server connection. Without a configured planner origin or usable application database, the submission route returns a retryable `503`. The rest of the API can start without feedback settings. Supply these settings from the service's protected configuration. `__` represents the section separator in environment variables.
 
+The source `Backend/appsettings.json` includes non-secret feedback defaults. The IIS artifact excludes all `appsettings*.json` files. To use the defaults in production, set the keys below in the protected Retire app pool environment, or merge only the `Feedback` section into the server-owned `C:\Websites\Retire\appsettings.Production.json` when the app runs in Production. Keep existing server values and store any credentials in protected configuration. Environment variables override JSON. The Visual Studio Development profile supplies its own loopback origin.
+
 | Setting | Value |
 | --- | --- |
-| `Feedback__PublicOrigin` | Canonical planner origin, e.g. `https://planner.example.test`. Use HTTPS with the exact public host and no trailing slash or path. |
+| `Feedback__PublicOrigin` | Canonical planner origin, `https://retire.moneystock.net`. Use HTTPS with the exact public host and no trailing slash or path. |
 | `ConnectionStrings__DefaultConnection` | Existing application SQL Server connection. Use an explicit server and database name, encrypted transport and certificate validation. Grant the runtime identity read, insert and update access on `dbo.PlannerFeedback` in addition to existing app permissions. |
-| `Feedback__Smtp__Host` | Owner-approved existing SMTP relay. Feedback stays queued while relay settings are absent, incomplete or invalid. |
+| `Feedback__Smtp__Host` | Brevo uses `smtp-relay.brevo.com`. Feedback stays queued while relay settings are absent, incomplete or invalid. |
 | `Feedback__Smtp__Port` | STARTTLS relay port, default `587`. |
 | `Feedback__Smtp__StartTls` | `true` by default. `false` is accepted only for a loopback sink in Development. Use STARTTLS for the relay. |
 | `Feedback__Smtp__From` | Relay-authorized sender address. |
 | `Feedback__Smtp__Recipient` | The owner-approved destination address, currently `help@moneystock.net`. |
-| `Feedback__Smtp__Username`, `Feedback__Smtp__Password` | Relay credentials, if required. Configure both or omit both. |
+| `Feedback__Smtp__Username`, `Feedback__Smtp__Password` | For Brevo, set both as protected environment overrides. Use the Brevo SMTP Login for the username and an SMTP key for the password. |
 | `Feedback__UseLoopbackForwardedFor` | Set to `true` only when a loopback proxy strips incoming `X-Feedback-Client-IP` and replaces it with the verified client IP. An absent, false or malformed value limits requests by the direct peer. |
+
+Set the Brevo login and SMTP key along with the approved sender and recipient when enabling delivery. The source defaults leave all four values blank. [Brevo SMTP settings](https://help.brevo.com/hc/en-us/articles/7924908994450-Send-transactional-emails-using-Brevo-SMTP)
 
 Use a migration identity and the existing `AppDbContext` migration history (`__EFMigrationsHistory`). Set and verify `ConnectionStrings__DefaultConnection` for the migration process and run this from the repository root using EF CLI 10.
 
