@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 
 assert.ok(process.argv[2], 'Pass the staged IIS artifact directory.');
 const root = resolve(process.argv[2]);
+const logDirectory = join(tmpdir(), `iis-smoke-logs-${randomUUID()}`);
+mkdirSync(logDirectory, { recursive: true });
 const index = await readFile(join(root, 'wwwroot', 'index.html'), 'utf8');
 const notFound = await readFile(join(root, 'wwwroot', '404.html'), 'utf8');
 const entryAsset = index.match(/<script[^>]* src="(\/assets\/[^"]+\.js)"/)?.[1];
@@ -24,6 +29,7 @@ const app = spawn('dotnet', ['FinancialPlanner.Backend.dll', '--urls', 'http://1
     DOTNET_ENVIRONMENT: 'Production',
     PlannerHosting__SingleSite: 'true',
     Feedback__PublicOrigin: allowedOrigin,
+    FINANCIALPLANNER_LOG_DIR: logDirectory,
   },
 });
 const closed = once(app, 'close');
@@ -80,8 +86,19 @@ try {
     assert.equal(res.status, 404, path);
     assert.equal(await res.text(), notFound, path);
   }
+  // The published host must emit a representative diagnostic into the bounded NLog file.
+  const logFile = join(logDirectory, `retire-${new Date().toISOString().slice(0, 10)}.log`);
+  let logLines = '';
+  for (let attempt = 0; attempt < 20 && !logLines.includes('Now listening on:'); attempt++) {
+    try { logLines = await readFile(logFile, 'utf8'); } catch { }
+    await delay(500);
+  }
+  assert.match(logLines, /\|INFO\|Microsoft\.Hosting\.Lifetime\|Now listening on:/,
+    'The published host did not record a lifetime diagnostic in the NLog file.');
+
   console.log('Published site passed SPA, asset, feedback, unknown API and missing-file checks.');
 } finally {
   app.kill();
   await closed;
+  rmSync(logDirectory, { recursive: true, force: true });
 }

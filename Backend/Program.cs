@@ -6,9 +6,12 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using NLog.Extensions.Logging;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+// One additional NLog provider next to the existing ones; console stays for local runs and smoke checks.
+builder.Logging.AddNLog();
 var hostsPlanner = builder.Configuration.GetValue<bool>("PlannerHosting:SingleSite");
 if (hostsPlanner && !builder.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists)
     throw new InvalidOperationException("The single-site host requires the staged planner webroot.");
