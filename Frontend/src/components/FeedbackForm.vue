@@ -59,7 +59,7 @@
           <button
             type="submit"
             :aria-disabled="sending || undefined"
-            class="min-h-11 rounded-md bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 aria-disabled:cursor-wait aria-disabled:opacity-70"
+            class="feedback-submit min-h-11 rounded-md bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 aria-disabled:cursor-wait aria-disabled:opacity-70"
           >
             {{ t(retry ? 'feedback.retry' : 'feedback.send') }}
           </button>
@@ -181,3 +181,16 @@ async function submit() {
   }
 }
 </script>
+
+<style scoped>
+/* The legacy unlayered rule `button { background-color: var(--hover-bg) }` in
+   src/style.css outranks Tailwind's cascade-layered utilities, which left this
+   button near-invisible (white text on pale slate) in light mode. Scoped
+   component CSS is also unlayered, so re-assert the utility colors here. */
+.feedback-submit {
+  background-color: var(--color-teal-700);
+}
+.feedback-submit:hover {
+  background-color: var(--color-teal-800);
+}
+</style>
